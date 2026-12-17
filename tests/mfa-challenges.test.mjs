@@ -37,6 +37,13 @@ class MockChallengeStore {
     return this.entries.get(key) ?? null;
   }
 
+  async compareAndSet(key, expectedValue, nextValue) {
+    if (this.fail) throw new Error("mock storage failure");
+    if (this.entries.get(key) !== expectedValue) return 0;
+    this.entries.set(key, nextValue);
+    return 1;
+  }
+
   async getdel(key) {
     if (this.fail) throw new Error("mock storage failure");
     const value = this.entries.get(key) ?? null;
@@ -129,6 +136,33 @@ test("retrieves the original server-side user, method, purpose and primary event
     expiresAt: created.expiresAt,
   });
   assert.match(pending?.primaryAuthenticationEventId ?? "", /^[0-9a-f-]{36}$/i);
+});
+
+test("enrollment factor-state update is atomic, version-bound and preserves expiry", async () => {
+  const store = new MockChallengeStore();
+  const service = makeService(store);
+  const created = await createChallenge(service, {
+    purpose: "ENROLLMENT",
+    factorStateVersion: "before-version",
+  });
+
+  assert.equal(await service.updateEnrollmentFactorState(created.token, "stale-version", "after-version"), false);
+  assert.equal(await service.updateEnrollmentFactorState(created.token, "before-version", "after-version"), true);
+  const updated = await service.getPendingMfaChallenge(created.token);
+  assert.equal(updated?.factorStateVersion, "after-version");
+  assert.equal(updated?.expiresAt, created.expiresAt);
+  assert.equal(await service.updateEnrollmentFactorState(created.token, "before-version", "other-version"), false);
+});
+
+test("enrollment factor-state update fails closed when challenge storage is unavailable", async () => {
+  const store = new MockChallengeStore();
+  const service = makeService(store);
+  const created = await createChallenge(service, {
+    purpose: "ENROLLMENT",
+    factorStateVersion: "before-version",
+  });
+  store.fail = true;
+  assert.equal(await service.updateEnrollmentFactorState(created.token, "before-version", "after-version"), false);
 });
 
 test("consumes a challenge once and rejects a second consumption", async () => {

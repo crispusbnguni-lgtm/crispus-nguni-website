@@ -14,6 +14,7 @@ export async function GET(_request: Request, context: Context) {
   const authorization = await requireApiSuperAdmin();
   if (authorization.response) return authorization.response;
   const { id, assetId } = await context.params;
+  if (id !== authorization.user.id) return json("Cross-account private workspace media inspection is temporarily unavailable.", 403);
   if (!/^[a-zA-Z0-9_-]{8,64}$/.test(assetId)) return json("Media asset was not found.", 404);
 
   try {

@@ -1,3 +1,5 @@
+import { PORTFOLIO_TEMPLATES, type PortfolioTemplateId } from "./product/portfolio-templates.ts";
+
 export type ExploreFilters = {
   q: string;
   location: string;
@@ -6,6 +8,13 @@ export type ExploreFilters = {
   experience: string;
   project: string;
 };
+
+// Public dispatch accepts only registered, source-supported compositions.
+export function resolvePublicPortfolioTemplate(value: unknown): PortfolioTemplateId | null {
+  return typeof value === "string" && PORTFOLIO_TEMPLATES.some((item) => item.id === value)
+    ? value as PortfolioTemplateId
+    : null;
+}
 
 export type ExploreQueryInput = Partial<
   Record<keyof ExploreFilters | "page", string | string[] | undefined>
@@ -171,4 +180,22 @@ export function resolvePublicSiteBaseUrl(
   }
 
   return "http://localhost:3000";
+}
+
+/** Returns only an explicitly configured, clean public origin for share links. */
+export function resolveConfiguredPublicSiteBaseUrl(
+  candidates: unknown[] = [process.env.NEXT_PUBLIC_APP_URL, process.env.APP_URL],
+): string | null {
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string" || !candidate.trim()) continue;
+    try {
+      const url = new URL(candidate.trim());
+      const localDevelopment = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      const cleanOrigin = url.pathname === "/" && !url.search && !url.hash && !url.username && !url.password;
+      if (cleanOrigin && (url.protocol === "https:" || (localDevelopment && url.protocol === "http:"))) return url.origin;
+    } catch {
+      // Ignore invalid or non-origin configuration and try the next source.
+    }
+  }
+  return null;
 }

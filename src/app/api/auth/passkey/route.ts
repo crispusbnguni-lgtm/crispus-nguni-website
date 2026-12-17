@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { checkPasskeyRateLimit } from "@/lib/rate-limit";
 import { getWebAuthnConfig } from "@/lib/webauthn";
+import { reportAuthOperationFailure } from "@/lib/auth-diagnostics";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -142,7 +143,7 @@ export async function GET() {
 
     return successResponse({ passkeys });
   } catch (error) {
-    console.error("List passkeys error:", error);
+    reportAuthOperationFailure("PASSKEY_LIST", error);
     return errorResponse("Unable to load your passkeys.", 500);
   }
 }
@@ -232,7 +233,7 @@ export async function PATCH(request: Request) {
       message: "Passkey renamed successfully.",
     });
   } catch (error) {
-    console.error("Rename passkey error:", error);
+    reportAuthOperationFailure("PASSKEY_RENAME", error);
     return errorResponse("Unable to rename this passkey.", 500);
   }
 }
@@ -309,7 +310,7 @@ export async function DELETE(request: Request) {
       message: "Passkey revoked successfully.",
     });
   } catch (error) {
-    console.error("Revoke passkey error:", error);
+    reportAuthOperationFailure("PASSKEY_REVOKE", error);
     return errorResponse("Unable to revoke this passkey.", 500);
   }
 }

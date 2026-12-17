@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { readPortfolioContentBody } from "@/lib/portfolio-content-request";
+import { withPortfolioContentOrder } from "@/lib/portfolio-content-order";
 
 function getAdminUserId(request: Request) {
   const url = new URL(request.url);
   return url.searchParams.get("adminUserId")?.trim() || "";
 }
 
-async function getTargetPortfolio(request: Request) {
+async function getTargetPortfolio(request: Request, mutation = false) {
+  if (mutation) {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return { user: null, portfolio: null, error: originResponse };
+  }
   const user = await getCurrentUser();
 
   if (!user) {
@@ -121,7 +128,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -136,7 +143,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const name = String(body.name ?? "").trim();
     const category = String(body.category ?? "").trim();
@@ -153,25 +162,27 @@ export async function POST(request: Request) {
       );
     }
 
-    const lastSkill = await prisma.skill.findFirst({
-      where: {
-        portfolioId: portfolio.id,
+    const skill = await withPortfolioContentOrder(
+      portfolio.id,
+      "skill",
+      async (tx) => {
+        const lastSkill = await tx.skill.findFirst({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "desc" },
+          select: { sortOrder: true },
+        });
+        return tx.skill.create({
+          data: {
+            portfolioId: portfolio.id,
+            name,
+            category: category || null,
+            level: level || null,
+            description: description || null,
+            sortOrder: (lastSkill?.sortOrder ?? -1) + 1,
+          },
+        });
       },
-      orderBy: {
-        sortOrder: "desc",
-      },
-    });
-
-    const skill = await prisma.skill.create({
-      data: {
-        portfolioId: portfolio.id,
-        name,
-        category: category || null,
-        level: level || null,
-        description: description || null,
-        sortOrder: (lastSkill?.sortOrder ?? -1) + 1,
-      },
-    });
+    );
 
     return NextResponse.json(
       {
@@ -196,7 +207,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -211,7 +222,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const name = String(body.name ?? "").trim();
@@ -288,7 +301,7 @@ export async function PUT(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -303,7 +316,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const direction = String(body.direction ?? "").trim();
@@ -328,14 +343,43 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const currentSkill = await prisma.skill.findFirst({
-      where: {
-        id,
-        portfolioId: portfolio.id,
-      },
-    });
+    const result = await withPortfolioContentOrder(
+      portfolio.id,
+      "skill",
+      async (tx) => {
+        const currentSkill = await tx.skill.findFirst({
+          where: { id, portfolioId: portfolio.id },
+        });
+        if (!currentSkill) return { kind: "not-found" as const };
 
-    if (!currentSkill) {
+        const neighboringSkill = await tx.skill.findFirst({
+          where: {
+            portfolioId: portfolio.id,
+            ...(direction === "up"
+              ? { sortOrder: { lt: currentSkill.sortOrder } }
+              : { sortOrder: { gt: currentSkill.sortOrder } }),
+          },
+          orderBy: { sortOrder: direction === "up" ? "desc" : "asc" },
+        });
+        if (!neighboringSkill) return { kind: "edge" as const };
+
+        await tx.skill.update({
+          where: { id: currentSkill.id },
+          data: { sortOrder: neighboringSkill.sortOrder },
+        });
+        await tx.skill.update({
+          where: { id: neighboringSkill.id },
+          data: { sortOrder: currentSkill.sortOrder },
+        });
+        const skills = await tx.skill.findMany({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "asc" },
+        });
+        return { kind: "updated" as const, skills };
+      },
+    );
+
+    if (result.kind === "not-found") {
       return NextResponse.json(
         {
           success: false,
@@ -345,27 +389,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const neighboringSkill = await prisma.skill.findFirst({
-      where: {
-        portfolioId: portfolio.id,
-        ...(direction === "up"
-          ? {
-              sortOrder: {
-                lt: currentSkill.sortOrder,
-              },
-            }
-          : {
-              sortOrder: {
-                gt: currentSkill.sortOrder,
-              },
-            }),
-      },
-      orderBy: {
-        sortOrder: direction === "up" ? "desc" : "asc",
-      },
-    });
-
-    if (!neighboringSkill) {
+    if (result.kind === "edge") {
       return NextResponse.json({
         success: true,
         message:
@@ -375,38 +399,10 @@ export async function PATCH(request: Request) {
       });
     }
 
-    await prisma.$transaction([
-      prisma.skill.update({
-        where: {
-          id: currentSkill.id,
-        },
-        data: {
-          sortOrder: neighboringSkill.sortOrder,
-        },
-      }),
-      prisma.skill.update({
-        where: {
-          id: neighboringSkill.id,
-        },
-        data: {
-          sortOrder: currentSkill.sortOrder,
-        },
-      }),
-    ]);
-
-    const skills = await prisma.skill.findMany({
-      where: {
-        portfolioId: portfolio.id,
-      },
-      orderBy: {
-        sortOrder: "asc",
-      },
-    });
-
     return NextResponse.json({
       success: true,
       message: "Skill order updated successfully.",
-      skills,
+      skills: result.skills,
     });
   } catch (error) {
     console.error("Skills PATCH error:", error);
@@ -423,7 +419,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -438,7 +434,9 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
     const id = String(body.id ?? "").trim();
 
     if (!id) {

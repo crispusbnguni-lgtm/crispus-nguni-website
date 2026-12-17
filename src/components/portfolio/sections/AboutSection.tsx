@@ -1,3 +1,5 @@
+import { PortfolioRichText } from "@/components/portfolio/PortfolioRichText";
+
 type AboutSectionProps = {
   name: string;
   bio: string | null;
@@ -35,33 +37,7 @@ export function AboutSection({
           </div>
 
           <div>
-            <p className="text-lg leading-8 text-white/60">
-              {bio ||
-                "This professional portfolio provides an introduction to the person, their work and their professional journey."}
-            </p>
-
-            <div className="mt-8 grid gap-4 sm:grid-cols-2">
-              <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-6 backdrop-blur-xl">
-                <p className="text-xl font-semibold">
-                  Professional
-                </p>
-
-                <p className="mt-2 text-sm leading-6 text-white/40">
-                  Present your professional identity, experience and
-                  capabilities with clarity.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-6 backdrop-blur-xl">
-                <p className="text-xl font-semibold">
-                  Personal
-                </p>
-
-                <p className="mt-2 text-sm leading-6 text-white/40">
-                  Share the story, values and perspective behind your work.
-                </p>
-              </div>
-            </div>
+            {bio?.trim() && <PortfolioRichText text={bio} className="max-w-3xl text-base leading-7 text-white/70 sm:text-lg sm:leading-8" />}
           </div>
         </div>
       </div>

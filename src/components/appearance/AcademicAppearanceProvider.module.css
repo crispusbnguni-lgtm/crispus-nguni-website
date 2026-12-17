@@ -1,0 +1,35 @@
+.glassSurface,
+.glassFallback,
+.solidSurface {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--text, #f4f7fc) 16%, transparent);
+  border-radius: var(--academic-radius, 1.25rem);
+  padding: var(--academic-content-spacing, 1rem);
+}
+
+.glassSurface {
+  color: var(--text, #f4f7fc);
+}
+
+.glassFallback {
+  color: var(--text, #f4f7fc);
+  background: color-mix(in srgb, var(--surface-solid, #141e2d) 90%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.solidSurface {
+  color: var(--academic-solid-ink, var(--text, #f4f7fc));
+  background: var(--academic-solid-bg, var(--surface-solid, #141e2d));
+  border-color: color-mix(in srgb, var(--text, #f4f7fc) 24%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  color-scheme: light dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glassSurface,
+  .glassFallback,
+  .solidSurface {
+    scroll-behavior: auto;
+    transition-duration: 0.01ms;
+  }
+}

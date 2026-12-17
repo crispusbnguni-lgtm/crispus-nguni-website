@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Glass } from "@samasante/liquid-glass";
+import { usePersonalAppearanceScope } from "@/components/appearance/PersonalAppearanceProvider";
 
 type LiquidLensSurfaceProps = Omit<
   HTMLAttributes<HTMLDivElement>,
@@ -80,10 +81,11 @@ export function LiquidLensSurface({
   children,
   className = "",
   style,
-  radius = 24,
+  radius,
   intensity = "medium",
   ...props
 }: LiquidLensSurfaceProps) {
+  const appearanceScope = usePersonalAppearanceScope();
   const [settings, setSettings] =
     useState<GlassSettings>(DEFAULT_SETTINGS);
 
@@ -114,37 +116,39 @@ export function LiquidLensSurface({
     return () => observer.disconnect();
   }, []);
 
+  const activeSettings = appearanceScope?.glass ?? settings;
+  const activeReducedTransparency = appearanceScope?.reduceTransparency ?? reducedTransparency;
   const intensityOpacity = INTENSITY_OPACITY[intensity];
 
-  const transparencyFactor = reducedTransparency ? 0.25 : 1;
-  const reflectionFactor = reducedTransparency ? 0.3 : 1;
+  const transparencyFactor = activeReducedTransparency ? 0.25 : 1;
+  const reflectionFactor = activeReducedTransparency ? 0.3 : 1;
 
   const optics = {
     strength:
-      (0.04 + settings.glass * 0.18) *
+      (0.04 + activeSettings.glass * 0.18) *
       intensityOpacity *
       transparencyFactor,
 
-    depth: 0.3 + settings.depth * 0.7,
+    depth: 0.3 + activeSettings.depth * 0.7,
 
-    curvature: 0.35 + settings.depth * 0.3,
+    curvature: 0.35 + activeSettings.depth * 0.3,
 
     dispersion:
-      (0.03 + settings.reflection * 0.12) *
+      (0.03 + activeSettings.reflection * 0.12) *
       intensityOpacity *
       reflectionFactor,
 
-    bend: 0.2 + settings.depth * 0.35,
+    bend: 0.2 + activeSettings.depth * 0.35,
 
-    bendWidth: 0.04 + settings.reflection * 0.05,
+    bendWidth: 0.04 + activeSettings.reflection * 0.05,
 
     specular:
-      (0.25 + settings.reflection * 0.95) *
+      (0.25 + activeSettings.reflection * 0.95) *
       intensityOpacity *
       reflectionFactor,
 
     sheen:
-      (0.15 + settings.reflection * 0.75) *
+      (0.15 + activeSettings.reflection * 0.75) *
       intensityOpacity *
       reflectionFactor,
 
@@ -154,12 +158,12 @@ export function LiquidLensSurface({
 
     sheenAngle: 45,
 
-    frost: reducedTransparency ? 0 : settings.frost * 0.8,
+    frost: activeReducedTransparency ? 0 : activeSettings.frost * 0.8,
 
     brightness: 0,
 
     glow:
-      (0.03 + settings.reflection * 0.1) *
+      (0.03 + activeSettings.reflection * 0.1) *
       intensityOpacity *
       reflectionFactor,
 
@@ -172,9 +176,13 @@ export function LiquidLensSurface({
     position: "relative",
     display: "block",
     width: "100%",
-    borderRadius: `${Math.max(0, radius)}px`,
+    borderRadius: `${Math.max(0, radius ?? appearanceScope?.radius ?? 24)}px`,
     ...style,
   };
+
+  if (activeReducedTransparency) {
+    return <div {...props} data-crispus-liquid-lens="fallback" data-glass-intensity={intensity} data-reduce-transparency="true" className={`crispus-live-liquid-surface ${className}`.trim()} style={surfaceStyle}>{children}</div>;
+  }
 
   return (
     <Glass
@@ -182,7 +190,7 @@ export function LiquidLensSurface({
       data-crispus-liquid-lens="true"
       data-glass-intensity={intensity}
       data-reduce-transparency={
-        reducedTransparency ? "true" : undefined
+        activeReducedTransparency ? "true" : undefined
       }
       className={`crispus-live-liquid-surface ${className}`.trim()}
       optics={optics}

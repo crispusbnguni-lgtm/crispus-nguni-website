@@ -19,7 +19,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const route = await import("../src/app/api/dashboard/workspace/intelligence/preferences/route.ts");
 const url = "https://workspace.test/api/dashboard/workspace/intelligence/preferences";
 const request = (body, origin = "https://workspace.test") => new Request(url, { method: "PATCH", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) });
-const defaults = { TASKS: false, PROJECTS: false, ACADEMICS: false, WORKSPACE_PREFERENCES: false, CALENDAR_DIARY: false, PERSONAL_FINANCE: false, PERSONAL_GOALS_PREFERENCES: false, PERSONAL_MEMORY: false, SECURITY_METADATA: false, FUTURE_MODULES: false, WORKSPACE_PAGES: false, WORKSPACE_DATABASES: false };
+const defaults = { TASKS: false, PROJECTS: false, ACADEMICS: false, WORKSPACE_PREFERENCES: false, CALENDAR_DIARY: false, PERSONAL_FINANCE: false, PERSONAL_GOALS_PREFERENCES: false, PERSONAL_MEMORY: false, SECURITY_METADATA: false, FUTURE_MODULES: false, WORKSPACE_PAGES: false, WORKSPACE_DATABASES: false, NUTRITION: false };
 
 function setup() {
   const state = globalThis.__intelligencePreferencesTest;
@@ -60,6 +60,14 @@ test("browser-supplied identity and unknown preference fields are rejected befor
   const state = setup();
   assert.equal((await route.PATCH(request({ userId: "victim", permissions: defaults }))).status, 400);
   assert.equal((await route.PATCH(request({ permissions: defaults, allowNewSource: true }))).status, 400);
+  assert.equal(state.calls.length, 0);
+});
+
+test("incomplete permission sets are rejected before persistence", async () => {
+  const state = setup();
+  const incomplete = { ...defaults };
+  delete incomplete.NUTRITION;
+  assert.equal((await route.PATCH(request({ permissions: incomplete }))).status, 400);
   assert.equal(state.calls.length, 0);
 });
 

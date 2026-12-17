@@ -9,7 +9,9 @@ globalThis.__authCookieWrites = [];
 globalThis.__authSessionAccount = { accountStatus: "ACTIVE", accountSuspendedUntil: null, verificationStatus: "VERIFIED" };
 globalThis.__authSessionRole = "USER";
 globalThis.__authSessionMfa = { mfaVerifiedAt: null, secondFactorMethod: null };
+globalThis.__authSessionPrimaryMethod = null;
 globalThis.__authSessionRevoked = false;
+globalThis.__authSessionExpired = false;
 globalThis.__authSessionLookupFailure = null;
 globalThis.__authSessionCookieValue = null;
 globalThis.__authSessionRedirects = [];
@@ -28,12 +30,13 @@ globalThis.__authSessionPrisma = {
     update: async () => {},
     findFirst: async () => {
       if (globalThis.__authSessionLookupFailure === "session") throw new Error("isolated session lookup failure");
-      if (globalThis.__authSessionRevoked) return null;
+      if (globalThis.__authSessionRevoked || globalThis.__authSessionExpired) return null;
       return {
         id: "session-current",
         userId: "verified-user",
         lastActiveAt: new Date(),
         lastReauthenticatedAt: new Date(),
+        primaryAuthMethod: globalThis.__authSessionPrimaryMethod,
         ...globalThis.__authSessionMfa,
         user: { ...globalThis.__authSessionAccount, role: globalThis.__authSessionRole },
       };
@@ -101,6 +104,9 @@ registerHooks({
     if (specifier === "./account-access" && context.parentURL?.endsWith("/src/lib/auth.ts")) {
       return { url: dataModule("export function isAccountAccessAllowed(account) { return account?.accountStatus === 'ACTIVE' && account?.verificationStatus !== 'REJECTED'; }"), shortCircuit: true };
     }
+    if (specifier === "@/lib/auth-diagnostics" && context.parentURL?.endsWith("/src/lib/auth.ts")) {
+      return { url: new URL("../src/lib/auth-diagnostics.ts", import.meta.url).href, shortCircuit: true };
+    }
     if (specifier === "@/lib/auth" && context.parentURL?.endsWith("/src/lib/authorization.ts")) {
       return { url: new URL("../src/lib/auth.ts", import.meta.url).href, shortCircuit: true };
     }
@@ -138,7 +144,9 @@ function resetMocks() {
   globalThis.__authSessionAccount = { accountStatus: "ACTIVE", accountSuspendedUntil: null, verificationStatus: "VERIFIED" };
   globalThis.__authSessionRole = "USER";
   globalThis.__authSessionMfa = { mfaVerifiedAt: null, secondFactorMethod: null };
+  globalThis.__authSessionPrimaryMethod = null;
   globalThis.__authSessionRevoked = false;
+  globalThis.__authSessionExpired = false;
   globalThis.__authSessionLookupFailure = null;
   globalThis.__authSessionCookieValue = null;
   globalThis.__authSessionRedirects.length = 0;
@@ -260,16 +268,38 @@ test("blocked accounts cannot create a session or authentication cookie", async 
   assert.equal(globalThis.__authCookieWrites.length, 0);
 });
 
-test("Super Admin cannot create a session from primary authentication without verified MFA metadata", async () => {
+test("Super Admin can create a session after supported primary authentication without MFA", async () => {
   resetMocks();
   globalThis.__authSessionRole = "SUPER_ADMIN";
 
-  await assert.rejects(
-    createSession("verified-user", new Request("https://localhost/login"), {
-      primaryAuthMethod: "EMAIL",
-    }),
-    /Verified MFA is required/,
-  );
+  await createSession("verified-user", new Request("https://localhost/login"), {
+    primaryAuthMethod: "EMAIL",
+  });
+
+  assert.equal(globalThis.__authSessionWrites.length, 1);
+  assert.equal(globalThis.__authSessionWrites[0].primaryAuthMethod, "EMAIL");
+  assert.equal(Object.hasOwn(globalThis.__authSessionWrites[0], "mfaVerifiedAt"), false);
+  assert.equal(Object.hasOwn(globalThis.__authSessionWrites[0], "secondFactorMethod"), false);
+  assert.equal(globalThis.__authCookieWrites.length, 1);
+
+  globalThis.__authSessionCookieValue = "valid-signed-session";
+  globalThis.__authSessionPrimaryMethod = "EMAIL";
+  assert.equal((await getCurrentUser())?.role, "SUPER_ADMIN");
+  assert.equal((await getCurrentSessionDetails())?.userId, "verified-user");
+  assert.equal((await requireSuperAdmin()).role, "SUPER_ADMIN");
+  assert.equal((await requireApiSuperAdmin()).user?.role, "SUPER_ADMIN");
+});
+
+test("Super Admin session creation rejects absent or unsupported primary authentication", async () => {
+  resetMocks();
+  globalThis.__authSessionRole = "SUPER_ADMIN";
+
+  for (const primaryAuthMethod of [undefined, "MAGIC_LINK_UNVERIFIED"]) {
+    await assert.rejects(
+      createSession("verified-user", undefined, { primaryAuthMethod }),
+      /verified primary authentication method is required/,
+    );
+  }
 
   assert.equal(globalThis.__authSessionWrites.length, 0);
   assert.equal(globalThis.__authCookieWrites.length, 0);
@@ -402,6 +432,20 @@ test("revoked Super Admin sessions are rejected even when their MFA evidence is 
 
   assert.equal(await getCurrentUser(), null);
   assert.equal(await getCurrentSessionDetails(), null);
+});
+
+test("expired Super Admin sessions are rejected even when primary-auth provenance is valid", async () => {
+  resetMocks();
+  globalThis.__authSessionCookieValue = "valid-signed-session";
+  globalThis.__authSessionRole = "SUPER_ADMIN";
+  globalThis.__authSessionPrimaryMethod = "EMAIL";
+  globalThis.__authSessionExpired = true;
+
+  assert.equal(await getCurrentUser(), null);
+  assert.equal(await getCurrentSessionDetails(), null);
+  const denied = await requireApiSuperAdmin();
+  assert.equal(denied.user, null);
+  assert.equal(denied.response.status, 401);
 });
 
 test("database lookup failures fail closed for session and user authorization", async () => {

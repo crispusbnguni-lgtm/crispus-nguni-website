@@ -58,7 +58,7 @@ test("finance insights are limited to explicitly selected owner records and dist
     goals: [{ id: "g1", name: "Reserve", currency: "KES", status: "ACTIVE", progressPercent: 10, targetOn: "2026-12-01", updatedAt: now }],
     debts: [{ id: "d1", name: "Loan", currency: "KES", interestType: "UNKNOWN", repaymentAmount: null, nextDueOn: null, updatedAt: now }],
     reminders: [{ id: "r1", title: "Electricity bill", currency: "KES", status: "ACTIVE", remindAt: "2026-11-20T09:00:00.000Z", updatedAt: now }],
-  } });
+  } }, now);
   const insights = core.derivePersonalInsights(records, now);
   assert.ok(insights.some((item) => item.id.startsWith("finance-budget-overrun:")));
   assert.ok(insights.some((item) => item.id.startsWith("finance-cashflow:")));
@@ -69,6 +69,18 @@ test("finance insights are limited to explicitly selected owner records and dist
   assert.deepEqual(noConsent, []);
 });
 
+test("finance goal progress uses the same injected reference time as insight derivation", () => {
+  const now = new Date("2026-11-17T12:00:00.000Z");
+  const input = { selectedSources: ["PERSONAL_FINANCE"], finance: {
+    goals: [{ id: "future-goal", name: "Reserve", currency: "KES", status: "ACTIVE", progressPercent: 10, targetOn: "2026-12-01", updatedAt: now }],
+  } };
+  const records = core.normalizePersonalContext(input, now);
+
+  assert.ok(core.derivePersonalInsights(records, now).some((item) => item.id.startsWith("finance-goal-progress:")));
+  const expiredRecords = core.normalizePersonalContext(input, new Date("2026-12-02T12:00:00.000Z"));
+  assert.equal(core.derivePersonalInsights(expiredRecords, new Date("2026-12-02T12:00:00.000Z")).some((item) => item.id.startsWith("finance-goal-progress:")), false);
+});
+
 test("finance intelligence route requires the stored opt-in and binds the finance query to the authenticated owner", async () => {
   const state = setup();
   const body = { sources: ["PERSONAL_FINANCE"], question: "How are my budgets?" };
@@ -77,7 +89,7 @@ test("finance intelligence route requires the stored opt-in and binds the financ
   assert.equal(state.financeCalls.length, 0);
 
   const permissions = { ...core.DEFAULT_INTELLIGENCE_PERMISSIONS, PERSONAL_FINANCE: true };
-  state.prisma.personalWorkspace.findUnique = async ({ where, select }) => select.mode ? { id: "workspace-owned", ...{} } : { id: "workspace-owned", intelligencePermissions: permissions };
+  state.prisma.personalWorkspace.findUnique = async ({ select }) => select.mode ? { id: "workspace-owned", ...{} } : { id: "workspace-owned", intelligencePermissions: permissions };
   state.financeData = { history: [], summary: [], budgets: [], goals: [], debts: [], reminders: [] };
   const allowed = await route.POST(request(body));
   assert.equal(allowed.status, 200);

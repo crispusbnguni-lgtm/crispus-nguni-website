@@ -2,12 +2,16 @@ import { NextResponse } from "next/server";
 import { requireApiUser, requireSameOriginApiRequest } from "@/lib/authorization";
 import { createFinanceResource, getPersonalFinance } from "@/lib/personal-workspace-finance";
 import { FINANCE_CURRENCIES, parseFinanceBudgetDraft, parseFinanceDate, parseFinanceDebtDraft, parseFinanceGoalDraft, parseFinancePositionDraft, parseFinanceRecurringDraft, parseFinanceReminderDraft, parseFinanceTransactionDraft } from "@/lib/personal-workspace-finance-core";
+import { BoundedRequestBodyError, readBoundedRequestJson } from "@/lib/bounded-request-body";
 
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "no-store, max-age=0" };
 const resources = ["transactions", "positions", "budgets", "goals", "debts", "recurring", "reminders"] as const;
 function json(data: unknown, status = 200) { return NextResponse.json(data, { status, headers }); }
-async function body(request: Request): Promise<unknown> { const raw = await request.text(); if (new TextEncoder().encode(raw).byteLength > 32_000) throw new Error("too-large"); return JSON.parse(raw); }
+async function body(request: Request): Promise<unknown> {
+  try { return await readBoundedRequestJson(request, 32_000); }
+  catch (error) { if (error instanceof BoundedRequestBodyError && error.reason === "too-large") throw new Error("too-large"); throw new Error("invalid"); }
+}
 
 export async function GET(request: Request) {
   const auth = await requireApiUser(); if (auth.response) return auth.response;

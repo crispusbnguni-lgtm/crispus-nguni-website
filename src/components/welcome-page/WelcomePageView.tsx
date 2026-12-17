@@ -178,8 +178,8 @@ export default function WelcomePageView({
           {...sectionProps("hero")}
           className="relative isolate px-6 pb-24 pt-20 sm:px-10 sm:pt-28 lg:px-16 lg:pb-32 lg:pt-36"
         >
-          <div className="reader-content relative z-10 mx-auto grid max-w-7xl items-center gap-16 lg:grid-cols-[1.1fr_0.9fr]">
-            <div>
+          <div className="reader-content relative z-10 mx-auto grid max-w-7xl min-w-0 items-center gap-10 lg:grid-cols-[minmax(0,1.1fr)_minmax(20rem,0.9fr)] lg:gap-16">
+            <div className="min-w-0">
               <LensPanel
                 glassConfig={glassConfig}
                 className="mb-8 inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm text-white/90"
@@ -191,7 +191,7 @@ export default function WelcomePageView({
                 {hero.badge}
               </LensPanel>
 
-              <h1 className="max-w-4xl whitespace-pre-line text-5xl font-semibold leading-[1.06] tracking-[-0.055em] sm:text-6xl lg:text-7xl">
+              <h1 className="max-w-4xl break-words whitespace-pre-line text-[clamp(2.5rem,6.2vw,4.75rem)] font-semibold leading-[1.06] tracking-[-0.045em]">
                 {hero.title}
                 <br />
                 <span
@@ -241,7 +241,7 @@ export default function WelcomePageView({
             </div>
 
             {/* Configured CMS feature card */}
-            <div className="relative mx-auto w-full max-w-xl">
+            <div className="relative mx-auto w-full min-w-0 max-w-xl">
               <LensPanel
                 glassConfig={glassConfig}
                 className="rounded-[32px] p-3 sm:p-5"
@@ -304,17 +304,17 @@ export default function WelcomePageView({
               {features.eyebrow}
             </p>
 
-            <div className="mt-5 grid gap-8 lg:grid-cols-2 lg:gap-16">
-              <h2 className="max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl lg:text-5xl">
+            <div className="mt-5 grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(18rem,0.95fr)] lg:gap-12">
+              <h2 className="min-w-0 max-w-2xl break-words text-3xl font-semibold tracking-tight [text-wrap:balance] sm:text-4xl lg:text-5xl">
                 {features.title}
               </h2>
 
-              <p className="max-w-2xl text-base leading-8 text-white/80 sm:text-lg">
+              <p className="min-w-0 max-w-2xl text-base leading-8 text-white/80 sm:text-lg">
                 {features.description}
               </p>
             </div>
 
-            <div className="mt-12 grid gap-4 md:grid-cols-3">
+            <div className="mt-12 grid min-w-0 gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))]">
               {features.cards.map((card, index) => (
                 <LensPanel
                   glassConfig={glassConfig}
@@ -347,7 +347,7 @@ export default function WelcomePageView({
           className="relative px-6 py-20 sm:px-10 lg:px-16 lg:py-28"
         >
           <div className="reader-content mx-auto max-w-7xl">
-            <div className="max-w-2xl">
+            <div className="min-w-0 max-w-2xl">
               <p
                 className="text-xs font-semibold uppercase tracking-[0.25em]"
                 style={{ color: accent }}
@@ -355,7 +355,7 @@ export default function WelcomePageView({
                 {audiences.eyebrow}
               </p>
 
-              <h2 className="mt-5 text-3xl font-semibold tracking-tight sm:text-5xl">
+              <h2 className="mt-5 break-words text-3xl font-semibold tracking-tight [text-wrap:balance] sm:text-5xl">
                 {audiences.title}
               </h2>
 

@@ -58,8 +58,8 @@ registerHooks({
     if (specifier === "@/lib/portfolio-public") {
       return { url: new URL("../src/lib/portfolio-public.ts", import.meta.url).href, shortCircuit: true };
     }
-    if (specifier === "@/components/portfolio/templates/ProfessionalTemplate") {
-      return { url: dataModule("export function ProfessionalTemplate({ portfolio }) { globalThis.__renderedPortfolio = portfolio; return null; }"), shortCircuit: true };
+    if (specifier === "@/components/portfolio/templates/ProductPortfolioRenderer") {
+      return { url: dataModule("export function ProductPortfolioRenderer({ templateId, portfolio }) { globalThis.__renderedPortfolio = portfolio; globalThis.__renderedTemplateId = templateId; return null; }"), shortCircuit: true };
     }
     if (specifier === "@/components/navigation/Navbar" || specifier === "@/components/ui/LensGlass" || specifier === "@/components/portfolio/PortfolioImage" || specifier === "@/components/welcome-page/WelcomePageBackground") {
       return { url: dataModule("export function Navbar() { return null; } export function LensGlass() { return null; } export function PortfolioImage() { return null; } export default function WelcomePageBackground() { return null; }"), shortCircuit: true };
@@ -144,16 +144,25 @@ test("portfolio URLs reject unsafe schemes, credentials and CSS injection string
 
 test("published public and unlisted portfolios render, while drafts 404", async () => {
   globalThis.__publicPortfolioState = {
-    value: { published: true, visibility: "PUBLIC", websiteBackground: "#05070D", name: "Public" },
+    value: { published: true, visibility: "PUBLIC", websiteBackground: "#05070D", name: "Public", template: "professional" },
     error: null,
     calls: [],
   };
   const publicPage = await portfolioPage.default({ params: Promise.resolve({ slug: "public-profile" }) });
   assert.equal(publicPage.props.children.props.portfolio.visibility, "PUBLIC");
+  assert.equal(publicPage.props.children.props.templateId, "professional");
 
-  globalThis.__publicPortfolioState.value = { published: true, visibility: "UNLISTED", websiteBackground: null, name: "Shared" };
+  globalThis.__publicPortfolioState.value = { published: true, visibility: "UNLISTED", websiteBackground: null, name: "Shared", template: "executive-elite" };
   const unlistedPage = await portfolioPage.default({ params: Promise.resolve({ slug: "shared-profile" }) });
   assert.equal(unlistedPage.props.children.props.portfolio.visibility, "UNLISTED");
+  assert.equal(unlistedPage.props.children.props.templateId, "executive-elite");
+
+  const { PORTFOLIO_TEMPLATES } = await import("../src/lib/product/portfolio-templates.ts");
+  for (const { id } of PORTFOLIO_TEMPLATES) {
+    globalThis.__publicPortfolioState.value = { published: true, visibility: "PUBLIC", websiteBackground: null, name: "Shared", template: id };
+    const page = await portfolioPage.default({ params: Promise.resolve({ slug: `shared-${id}` }) });
+    assert.equal(page.props.children.props.templateId, id, `public renderer dispatch for ${id}`);
+  }
 
   globalThis.__publicPortfolioState.value = { published: false, visibility: "PUBLIC" };
   await assert.rejects(

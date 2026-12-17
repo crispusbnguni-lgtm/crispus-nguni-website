@@ -40,6 +40,11 @@ const adapter = new PrismaPg({
     ca: caCertificate,
     rejectUnauthorized: true,
   },
+  // Vercel creates multiple independent function instances. Keep each
+  // instance's adapter pool small and fail queued acquisitions predictably.
+  max: 2,
+  connectionTimeoutMillis: 10_000,
+  idleTimeoutMillis: 10_000,
 });
 
 export const prisma =

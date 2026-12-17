@@ -53,31 +53,6 @@ export function WorkspacePrivateMediaLibrary() {
     finally { setBusy(false); setProgress(0); if (input.current) input.current.value = ""; }
   }
 
-  async function replaceAsset(asset: Asset, file?: File) {
-    if (!file) return;
-    setBusy(true); setProgress(0); setError(""); setMessage("");
-    try {
-      const result = await upload(file, asset.id, setProgress);
-      if (!result.success) throw new Error(result.message || "Replacement failed.");
-      setMessage(result.storageCleanupPending ? "Image replaced; private storage cleanup is pending." : "Image replaced while keeping its workspace reference.");
-      await refresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Replacement failed."); }
-    finally { setBusy(false); setProgress(0); }
-  }
-
-  async function deleteAsset(asset: Asset) {
-    if (!window.confirm("Delete this private image? Images still used by a page cannot be deleted.")) return;
-    setBusy(true); setError(""); setMessage("");
-    try {
-      const response = await fetch(`/api/dashboard/workspace/media/${encodeURIComponent(asset.id)}`, { method: "DELETE", cache: "no-store" });
-      const result = await response.json() as { success?: boolean; storageCleanupPending?: boolean; message?: string };
-      if (!response.ok || !result.success) throw new Error(result.message || "Image could not be deleted.");
-      setAssets((current) => current.filter((item) => item.id !== asset.id));
-      setMessage(result.storageCleanupPending ? "Media reference was removed; private object cleanup is pending." : "Image deleted.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Image could not be deleted."); }
-    finally { setBusy(false); }
-  }
-
   function onDrop(event: DragEvent<HTMLDivElement>) { event.preventDefault(); setDragging(false); void addFile(event.dataTransfer.files[0]); }
   const visible = assets.filter((asset) => `${asset.id} ${asset.mimeType}`.toLowerCase().includes(query.trim().toLowerCase()));
 
@@ -91,7 +66,8 @@ export function WorkspacePrivateMediaLibrary() {
       {busy && <div className="mt-3" role="status"><div className="flex items-center gap-2 text-xs text-white/60"><LoaderCircle size={14} className="animate-spin motion-reduce:animate-none"/> Uploading or replacing · {progress}%</div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-[#D9A441] transition-[width]" style={{ width: `${progress}%` }}/></div></div>}
       {error && <p role="alert" className="mt-3 rounded-xl border border-rose-200/15 bg-rose-200/[.05] p-3 text-sm text-rose-100">{error}</p>}{message && <p role="status" className="mt-3 text-sm text-emerald-100/80">{message}</p>}
       <div className="mt-5 flex flex-wrap items-center gap-2"><label className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/10 px-3"><Search size={15} className="text-white/45"/><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search private workspace images" placeholder="Search your images" className="min-w-0 flex-1 bg-transparent text-sm outline-none"/></label><button type="button" onClick={() => { setLoading(true); void refresh(); }} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/10 px-3 text-xs text-white/65"><RefreshCw size={14}/>Refresh</button></div>
-      {loading ? <p className="mt-4 text-sm text-white/45">Loading private media…</p> : visible.length ? <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{visible.map((asset) => <li key={asset.id} className="overflow-hidden rounded-2xl border border-white/10 bg-black/10"><div className="relative aspect-[16/10] bg-black/20"><Image src={asset.src} alt="Private workspace image" fill unoptimized className="object-contain" sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"/></div><div className="p-3"><p className="truncate text-xs text-white/65">{asset.mimeType} · {(asset.byteSize / 1024).toFixed(0)} KB{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ""}</p><p className="mt-1 truncate font-mono text-[10px] text-white/35">{asset.id}</p><div className="mt-3 flex gap-2"><label className="flex min-h-9 cursor-pointer items-center rounded-full border border-white/10 px-3 text-xs text-white/65">Replace<input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={busy} onChange={(event) => void replaceAsset(asset, event.currentTarget.files?.[0])}/></label><button type="button" disabled={busy} onClick={() => void deleteAsset(asset)} className="inline-flex min-h-9 items-center gap-1 rounded-full border border-rose-200/15 px-3 text-xs text-rose-100"><Trash2 size={13}/>Delete</button></div></div></li>)}</ul> : <p className="mt-4 rounded-xl border border-dashed border-white/10 p-4 text-sm text-white/45">{assets.length ? "No images match this search." : "No private images uploaded yet."}</p>}
+      {loading ? <p className="mt-4 text-sm text-white/45">Loading private media…</p> : visible.length ? <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{visible.map((asset) => <li key={asset.id} className="overflow-hidden rounded-2xl border border-white/10 bg-black/10"><div className="relative aspect-[16/10] bg-black/20"><Image src={asset.src} alt="Private workspace image" fill unoptimized className="object-contain" sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"/></div><div className="p-3"><p className="truncate text-xs text-white/65">{asset.mimeType} · {(asset.byteSize / 1024).toFixed(0)} KB{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ""}</p><p className="mt-1 truncate font-mono text-[10px] text-white/35">{asset.id}</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled aria-label="Replace unavailable while safe cleanup tracking is prepared" title="Replacement will be restored when durable Storage cleanup tracking is available." className="inline-flex min-h-9 cursor-not-allowed items-center gap-1 rounded-full border border-white/10 px-3 text-xs text-white/40">Replace unavailable</button><button type="button" disabled aria-label="Delete unavailable while safe cleanup tracking is prepared" title="Deletion will be restored when durable Storage cleanup tracking is available." className="inline-flex min-h-9 cursor-not-allowed items-center gap-1 rounded-full border border-white/10 px-3 text-xs text-white/40"><Trash2 size={13}/>Delete unavailable</button></div></div></li>)}</ul> : <p className="mt-4 rounded-xl border border-dashed border-white/10 p-4 text-sm text-white/45">{assets.length ? "No images match this search." : "No private images uploaded yet."}</p>}
+      <p className="mt-3 text-xs text-white/40">Replacement and deletion are temporarily unavailable while durable Storage cleanup tracking is prepared. Existing files and references are preserved.</p>
     </LiquidLensSurface>
   </section>;
 }

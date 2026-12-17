@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { readPortfolioContentBody } from "@/lib/portfolio-content-request";
+import { withPortfolioContentOrder } from "@/lib/portfolio-content-order";
 import { invalidatePortfolioLeadScores } from "@/lib/lead-crm";
 
 function getAdminUserId(request: Request) {
@@ -8,7 +11,11 @@ function getAdminUserId(request: Request) {
   return url.searchParams.get("adminUserId")?.trim() || "";
 }
 
-async function getTargetPortfolio(request: Request) {
+async function getTargetPortfolio(request: Request, mutation = false) {
+  if (mutation) {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return { user: null, portfolio: null, error: originResponse };
+  }
   const user = await getCurrentUser();
 
   if (!user) {
@@ -122,7 +129,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -137,7 +144,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const title = String(body.title ?? "").trim();
     const description = String(body.description ?? "").trim();
@@ -155,30 +164,30 @@ export async function POST(request: Request) {
       );
     }
 
-    const lastService = await prisma.service.findFirst({
-      where: {
-        portfolioId: portfolio.id,
+    const service = await withPortfolioContentOrder(
+      portfolio.id,
+      "service",
+      async (tx) => {
+        const lastService = await tx.service.findFirst({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "desc" },
+          select: { sortOrder: true },
+        });
+        const created = await tx.service.create({
+          data: {
+            portfolioId: portfolio.id,
+            title,
+            description: description || null,
+            icon: icon || null,
+            price: price || null,
+            link: link || null,
+            sortOrder: (lastService?.sortOrder ?? -1) + 1,
+          },
+        });
+        await invalidatePortfolioLeadScores(tx, portfolio.id);
+        return created;
       },
-      orderBy: {
-        sortOrder: "desc",
-      },
-    });
-
-    const service = await prisma.$transaction(async (tx) => {
-      const created = await tx.service.create({
-        data: {
-          portfolioId: portfolio.id,
-          title,
-          description: description || null,
-          icon: icon || null,
-          price: price || null,
-          link: link || null,
-          sortOrder: (lastService?.sortOrder ?? -1) + 1,
-        },
-      });
-      await invalidatePortfolioLeadScores(tx, portfolio.id);
-      return created;
-    });
+    );
 
     return NextResponse.json(
       {
@@ -203,7 +212,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -218,7 +227,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const title = String(body.title ?? "").trim();
@@ -299,7 +310,7 @@ export async function PUT(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -314,7 +325,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const direction = String(body.direction ?? "").trim();
@@ -339,14 +352,44 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const currentService = await prisma.service.findFirst({
-      where: {
-        id,
-        portfolioId: portfolio.id,
-      },
-    });
+    const result = await withPortfolioContentOrder(
+      portfolio.id,
+      "service",
+      async (tx) => {
+        const currentService = await tx.service.findFirst({
+          where: { id, portfolioId: portfolio.id },
+        });
+        if (!currentService) return { kind: "not-found" as const };
 
-    if (!currentService) {
+        const neighboringService = await tx.service.findFirst({
+          where: {
+            portfolioId: portfolio.id,
+            ...(direction === "up"
+              ? { sortOrder: { lt: currentService.sortOrder } }
+              : { sortOrder: { gt: currentService.sortOrder } }),
+          },
+          orderBy: { sortOrder: direction === "up" ? "desc" : "asc" },
+        });
+        if (!neighboringService) return { kind: "edge" as const };
+
+        await tx.service.update({
+          where: { id: currentService.id },
+          data: { sortOrder: neighboringService.sortOrder },
+        });
+        await tx.service.update({
+          where: { id: neighboringService.id },
+          data: { sortOrder: currentService.sortOrder },
+        });
+        await invalidatePortfolioLeadScores(tx, portfolio.id);
+        const services = await tx.service.findMany({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "asc" },
+        });
+        return { kind: "updated" as const, services };
+      },
+    );
+
+    if (result.kind === "not-found") {
       return NextResponse.json(
         {
           success: false,
@@ -356,27 +399,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const neighboringService = await prisma.service.findFirst({
-      where: {
-        portfolioId: portfolio.id,
-        ...(direction === "up"
-          ? {
-              sortOrder: {
-                lt: currentService.sortOrder,
-              },
-            }
-          : {
-              sortOrder: {
-                gt: currentService.sortOrder,
-              },
-            }),
-      },
-      orderBy: {
-        sortOrder: direction === "up" ? "desc" : "asc",
-      },
-    });
-
-    if (!neighboringService) {
+    if (result.kind === "edge") {
       return NextResponse.json({
         success: true,
         message:
@@ -386,31 +409,10 @@ export async function PATCH(request: Request) {
       });
     }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.service.update({
-        where: { id: currentService.id },
-        data: { sortOrder: neighboringService.sortOrder },
-      });
-      await tx.service.update({
-        where: { id: neighboringService.id },
-        data: { sortOrder: currentService.sortOrder },
-      });
-      await invalidatePortfolioLeadScores(tx, portfolio.id);
-    });
-
-    const services = await prisma.service.findMany({
-      where: {
-        portfolioId: portfolio.id,
-      },
-      orderBy: {
-        sortOrder: "asc",
-      },
-    });
-
     return NextResponse.json({
       success: true,
       message: "Service order updated successfully.",
-      services,
+      services: result.services,
     });
   } catch (error) {
     console.error("Services PATCH error:", error);
@@ -427,7 +429,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -442,7 +444,9 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
     const id = String(body.id ?? "").trim();
 
     if (!id) {

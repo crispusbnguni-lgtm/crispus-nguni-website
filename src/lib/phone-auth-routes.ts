@@ -29,6 +29,8 @@ import {
   getPhoneOtpChallenge,
 } from "@/lib/phone-otp";
 
+const MAX_PHONE_AUTH_REQUEST_BYTES = 8 * 1024;
+
 function json(
   body: Record<string, unknown>,
   status = 200,
@@ -41,13 +43,40 @@ function json(
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_PHONE_AUTH_REQUEST_BYTES) return null;
+  if (!request.body) return null;
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
   try {
-    const value: unknown = await request.json();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_PHONE_AUTH_REQUEST_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
+      ? value as Record<string, unknown>
       : null;
   } catch {
     return null;
+  } finally {
+    reader.releaseLock();
   }
 }
 

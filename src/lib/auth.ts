@@ -5,6 +5,7 @@ import { jwtVerify, SignJWT } from "jose";
 import { prisma } from "./prisma";
 import { recordAdminAuditWriteFailure } from "./admin-audit-fallback";
 import { isAccountAccessAllowed } from "./account-access";
+import { reportAuthOperationFailure } from "@/lib/auth-diagnostics";
 
 const secret = process.env.AUTH_SECRET;
 
@@ -473,6 +474,7 @@ export async function getCurrentSessionId(): Promise<string | null> {
 }
 
 export async function getCurrentUser() {
+  const operationStartedAt = Date.now();
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
 
@@ -576,7 +578,11 @@ export async function getCurrentUser() {
 
     return user;
   } catch (error) {
-    console.error("[AUTH-DIAGNOSTIC] getCurrentUser failed:", error);
+    reportAuthOperationFailure(
+      "AUTH_SESSION_LOOKUP",
+      error,
+      Date.now() - operationStartedAt,
+    );
     return null;
   }
 }

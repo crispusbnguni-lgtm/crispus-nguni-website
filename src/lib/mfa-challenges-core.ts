@@ -35,6 +35,7 @@ export type MfaChallengeStore = {
     options: { ex: number; nx: true },
   ): Promise<unknown>;
   get(key: string): Promise<unknown>;
+  compareAndSet(key: string, expectedValue: string, nextValue: string): Promise<unknown>;
   getdel(key: string): Promise<unknown>;
   del(key: string): Promise<unknown>;
   recordFailedAttempt(
@@ -242,6 +243,42 @@ export function createMfaChallengeService(
     createPendingMfaChallenge,
     getPendingMfaChallenge: (token: unknown) => readChallenge(token, false),
     consumePendingMfaChallenge: (token: unknown) => readChallenge(token, true),
+    async updateEnrollmentFactorState(
+      token: unknown,
+      expectedVersion: unknown,
+      nextVersion: unknown,
+    ): Promise<boolean> {
+      if (
+        typeof token !== "string" ||
+        !TOKEN_PATTERN.test(token) ||
+        typeof expectedVersion !== "string" ||
+        !SAFE_CONTEXT_VALUE.test(expectedVersion) ||
+        typeof nextVersion !== "string" ||
+        !SAFE_CONTEXT_VALUE.test(nextVersion) ||
+        !store
+      ) return false;
+      try {
+        const key = tokenKey(token);
+        const raw = await store.get(key);
+        const challenge = decodeChallenge(raw);
+        const currentTime = now();
+        if (
+          typeof raw !== "string" ||
+          !challenge ||
+          challenge.purpose !== "ENROLLMENT" ||
+          challenge.factorStateVersion !== expectedVersion ||
+          challenge.expiresAt <= currentTime
+        ) return false;
+        const result = await store.compareAndSet(
+          key,
+          raw,
+          JSON.stringify({ ...challenge, factorStateVersion: nextVersion }),
+        );
+        return result === 1 || result === true || result === "1";
+      } catch {
+        return false;
+      }
+    },
     async recordFailedMfaAttempt(token: unknown): Promise<number | null> {
       if (typeof token !== "string" || !TOKEN_PATTERN.test(token) || !store) return null;
       try {

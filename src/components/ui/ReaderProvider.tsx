@@ -15,9 +15,12 @@ import {
   DEFAULT_DISPLAY_STUDIO_PREFERENCES,
   type DisplayStudioPreferences,
   resolveDisplayStudioPreferences,
-  sanitizeDisplayStudioPreferences,
   setDisplayStudioPreferenceOverride,
 } from "@/lib/display-studio-preferences";
+import {
+  loadGlobalDisplayStudioDefaults,
+  refreshGlobalDisplayStudioDefaults,
+} from "@/lib/product/display-studio-defaults-client";
 
 export type ReaderPreferences = DisplayStudioPreferences;
 export const defaultReaderPreferences = DEFAULT_DISPLAY_STUDIO_PREFERENCES;
@@ -377,6 +380,7 @@ function parsePreferenceOverrides(
 
 type ReaderContextValue = {
   preferences: ReaderPreferences;
+  globalDefaultsPreferences: ReaderPreferences;
   globalDefaultsConfigured: boolean;
   globalDefaultsStatus: "loading" | "available" | "unavailable";
   overriddenPreferenceKeys: readonly (keyof ReaderPreferences)[];
@@ -407,31 +411,15 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
 
-    async function loadGlobalPreferences() {
+    async function loadGlobalPreferences(refresh = false) {
       setGlobalDefaultsStatus("loading");
       try {
-        const response = await fetch("/api/display-studio/defaults", {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          if (active) setGlobalDefaultsStatus("unavailable");
-          return;
-        }
-
-        const data = (await response.json()) as {
-          preferences?: Partial<ReaderPreferences>;
-          configured?: boolean;
-        };
-
-        if (!active || !data.preferences) {
-          if (active) setGlobalDefaultsStatus("unavailable");
-          return;
-        }
-
-        setGlobalPreferences(sanitizeDisplayStudioPreferences(data.preferences));
-        setGlobalDefaultsConfigured(data.configured === true);
+        const result = refresh
+          ? await refreshGlobalDisplayStudioDefaults()
+          : await loadGlobalDisplayStudioDefaults();
+        if (!active) return;
+        setGlobalPreferences(result.preferences);
+        setGlobalDefaultsConfigured(result.configured);
         setGlobalDefaultsStatus("available");
       } catch {
         if (active) setGlobalDefaultsStatus("unavailable");
@@ -439,7 +427,7 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
     }
 
     const handleDefaultsUpdated = () => {
-      void loadGlobalPreferences();
+      void loadGlobalPreferences(true);
     };
 
     window.addEventListener("display-studio:defaults-updated", handleDefaultsUpdated);
@@ -540,13 +528,14 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
   const contextValue = useMemo(
     () => ({
       preferences,
+      globalDefaultsPreferences: globalPreferences,
       globalDefaultsConfigured,
       globalDefaultsStatus,
       overriddenPreferenceKeys,
       updatePreference,
       resetPreferences,
     }),
-    [preferences, globalDefaultsConfigured, globalDefaultsStatus, overriddenPreferenceKeys, updatePreference, resetPreferences],
+    [preferences, globalPreferences, globalDefaultsConfigured, globalDefaultsStatus, overriddenPreferenceKeys, updatePreference, resetPreferences],
   );
 
   return (

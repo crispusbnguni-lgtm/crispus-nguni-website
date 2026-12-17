@@ -1,4 +1,5 @@
 import { PortfolioImage } from "@/components/portfolio/PortfolioImage";
+import { PortfolioRichText } from "@/components/portfolio/PortfolioRichText";
 import { safePortfolioExternalLink } from "@/lib/portfolio-public";
 
 type Project = {
@@ -142,9 +143,7 @@ export function ProjectsSection({
                 </h3>
 
                 {project.description && (
-                  <p className="mt-4 text-sm leading-7 text-white/45">
-                    {project.description}
-                  </p>
+                  <PortfolioRichText text={project.description} className="mt-4 text-sm leading-6 text-white/65" />
                 )}
 
                 {project.technologies && (

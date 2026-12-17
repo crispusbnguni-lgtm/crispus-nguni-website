@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useState, type CSSProperties } from "react";
 import { useReducedMotion } from "motion/react";
 import { useReader } from "@/components/ui/ReaderProvider";
+import { welcomePageBackgroundPositionClass } from "@/lib/welcome-page";
 
 type Props = {
   backgroundImage: string;
@@ -58,7 +59,7 @@ export default function WelcomePageBackground({
   return (
     <div
       aria-hidden="true"
-      className={`welcome-background pointer-events-none ${contained ? "absolute" : "fixed"} inset-0 z-0 overflow-hidden`}
+      className={`welcome-background pointer-events-none ${welcomePageBackgroundPositionClass(contained)} inset-0 z-0 overflow-hidden`}
       style={
         {
           backgroundColor: color,

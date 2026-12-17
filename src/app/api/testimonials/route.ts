@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { readPortfolioContentBody } from "@/lib/portfolio-content-request";
+import { withPortfolioContentOrder } from "@/lib/portfolio-content-order";
 
 function getAdminUserId(request: Request) {
   const url = new URL(request.url);
   return url.searchParams.get("adminUserId")?.trim() || "";
 }
 
-async function getTargetPortfolio(request: Request) {
+async function getTargetPortfolio(request: Request, mutation = false) {
+  if (mutation) {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return { user: null, portfolio: null, error: originResponse };
+  }
   const user = await getCurrentUser();
 
   if (!user) {
@@ -126,7 +133,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -141,7 +148,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const name = String(body.name ?? "").trim();
     const role = String(body.role ?? "").trim();
@@ -187,28 +196,30 @@ export async function POST(request: Request) {
       rating = parsedRating;
     }
 
-    const lastTestimonial = await prisma.testimonial.findFirst({
-      where: {
-        portfolioId: portfolio.id,
+    const testimonial = await withPortfolioContentOrder(
+      portfolio.id,
+      "testimonial",
+      async (tx) => {
+        const lastTestimonial = await tx.testimonial.findFirst({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "desc" },
+          select: { sortOrder: true },
+        });
+        return tx.testimonial.create({
+          data: {
+            portfolioId: portfolio.id,
+            name,
+            role: role || null,
+            company: company || null,
+            message,
+            image: image || null,
+            rating,
+            featured,
+            sortOrder: (lastTestimonial?.sortOrder ?? -1) + 1,
+          },
+        });
       },
-      orderBy: {
-        sortOrder: "desc",
-      },
-    });
-
-    const testimonial = await prisma.testimonial.create({
-      data: {
-        portfolioId: portfolio.id,
-        name,
-        role: role || null,
-        company: company || null,
-        message,
-        image: image || null,
-        rating,
-        featured,
-        sortOrder: (lastTestimonial?.sortOrder ?? -1) + 1,
-      },
-    });
+    );
 
     return NextResponse.json(
       {
@@ -233,7 +244,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -248,7 +259,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const name = String(body.name ?? "").trim();
@@ -347,7 +360,7 @@ export async function PUT(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -362,7 +375,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
 
@@ -376,142 +391,97 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const existingTestimonial = await prisma.testimonial.findFirst({
-      where: {
-        id,
-        portfolioId: portfolio.id,
-      },
-    });
+    const result = await withPortfolioContentOrder(
+      portfolio.id,
+      "testimonial",
+      async (tx) => {
+        const existingTestimonial = await tx.testimonial.findFirst({
+          where: { id, portfolioId: portfolio.id },
+        });
+        if (!existingTestimonial) return { kind: "not-found" as const };
 
-    if (!existingTestimonial) {
+        if (typeof body.direction === "string") {
+          const direction = body.direction.trim();
+          if (direction !== "up" && direction !== "down") {
+            return { kind: "invalid-direction" as const };
+          }
+          const neighboringTestimonial = await tx.testimonial.findFirst({
+            where: {
+              portfolioId: portfolio.id,
+              ...(direction === "up"
+                ? { sortOrder: { lt: existingTestimonial.sortOrder } }
+                : { sortOrder: { gt: existingTestimonial.sortOrder } }),
+            },
+            orderBy: { sortOrder: direction === "up" ? "desc" : "asc" },
+          });
+          if (!neighboringTestimonial) return { kind: "edge" as const, direction };
+
+          await tx.testimonial.update({
+            where: { id: existingTestimonial.id },
+            data: { sortOrder: neighboringTestimonial.sortOrder },
+          });
+          await tx.testimonial.update({
+            where: { id: neighboringTestimonial.id },
+            data: { sortOrder: existingTestimonial.sortOrder },
+          });
+          const testimonials = await tx.testimonial.findMany({
+            where: { portfolioId: portfolio.id },
+            orderBy: [
+              { featured: "desc" },
+              { sortOrder: "asc" },
+              { createdAt: "desc" },
+            ],
+          });
+          return { kind: "reordered" as const, testimonials };
+        }
+
+        const data: { featured?: boolean; sortOrder?: number } = {};
+        if (typeof body.featured === "boolean") data.featured = body.featured;
+        if (typeof body.sortOrder === "number") data.sortOrder = body.sortOrder;
+        if (Object.keys(data).length === 0) {
+          return { kind: "unchanged" as const, testimonial: existingTestimonial };
+        }
+        const testimonial = await tx.testimonial.update({
+          where: { id: existingTestimonial.id },
+          data,
+        });
+        return { kind: "updated" as const, testimonial };
+      },
+    );
+
+    if (result.kind === "not-found") {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Testimonial not found.",
-        },
-        { status: 404 }
+        { success: false, message: "Testimonial not found." },
+        { status: 404 },
       );
     }
-
-    if (typeof body.direction === "string") {
-      const direction = body.direction.trim();
-
-      if (direction !== "up" && direction !== "down") {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "A valid reorder direction is required.",
-          },
-          { status: 400 }
-        );
-      }
-
-      const neighboringTestimonial =
-        await prisma.testimonial.findFirst({
-          where: {
-            portfolioId: portfolio.id,
-            ...(direction === "up"
-              ? {
-                  sortOrder: {
-                    lt: existingTestimonial.sortOrder,
-                  },
-                }
-              : {
-                  sortOrder: {
-                    gt: existingTestimonial.sortOrder,
-                  },
-                }),
-          },
-          orderBy: {
-            sortOrder: direction === "up" ? "desc" : "asc",
-          },
-        });
-
-      if (!neighboringTestimonial) {
-        return NextResponse.json({
-          success: true,
-          message:
-            direction === "up"
-              ? "Testimonial is already first."
-              : "Testimonial is already last.",
-        });
-      }
-
-      await prisma.$transaction([
-        prisma.testimonial.update({
-          where: {
-            id: existingTestimonial.id,
-          },
-          data: {
-            sortOrder: neighboringTestimonial.sortOrder,
-          },
-        }),
-        prisma.testimonial.update({
-          where: {
-            id: neighboringTestimonial.id,
-          },
-          data: {
-            sortOrder: existingTestimonial.sortOrder,
-          },
-        }),
-      ]);
-
-      const testimonials = await prisma.testimonial.findMany({
-        where: {
-          portfolioId: portfolio.id,
-        },
-        orderBy: [
-          {
-            featured: "desc",
-          },
-          {
-            sortOrder: "asc",
-          },
-          {
-            createdAt: "desc",
-          },
-        ],
+    if (result.kind === "invalid-direction") {
+      return NextResponse.json(
+        { success: false, message: "A valid reorder direction is required." },
+        { status: 400 },
+      );
+    }
+    if (result.kind === "edge") {
+      return NextResponse.json({
+        success: true,
+        message: result.direction === "up"
+          ? "Testimonial is already first."
+          : "Testimonial is already last.",
       });
-
+    }
+    if (result.kind === "reordered") {
       return NextResponse.json({
         success: true,
         message: "Testimonial order updated successfully.",
-        testimonials,
+        testimonials: result.testimonials,
       });
     }
-
-    const data: {
-      featured?: boolean;
-      sortOrder?: number;
-    } = {};
-
-    if (typeof body.featured === "boolean") {
-      data.featured = body.featured;
-    }
-
-    if (typeof body.sortOrder === "number") {
-      data.sortOrder = body.sortOrder;
-    }
-
-    if (Object.keys(data).length === 0) {
-      return NextResponse.json({
-        success: true,
-        message: "No changes were requested.",
-        testimonial: existingTestimonial,
-      });
-    }
-
-    const testimonial = await prisma.testimonial.update({
-      where: {
-        id: existingTestimonial.id,
-      },
-      data,
-    });
-
     return NextResponse.json({
       success: true,
-      message: "Testimonial updated successfully.",
-      testimonial,
+      message: result.kind === "unchanged"
+        ? "No changes were requested."
+        : "Testimonial updated successfully.",
+      testimonial: result.testimonial,
     });
   } catch (error) {
     console.error("Testimonials PATCH error:", error);
@@ -528,7 +498,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -543,7 +513,9 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
 

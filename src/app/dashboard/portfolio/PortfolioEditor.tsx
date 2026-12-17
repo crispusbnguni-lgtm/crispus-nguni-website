@@ -25,6 +25,9 @@ import { InsightsManager } from "@/components/dashboard/InsightsManager";
 import { PostsManager } from "@/components/dashboard/PostsManager";
 import { ConsultationTypesManager } from "@/components/portfolio/ConsultationTypesManager";
 import { AvailabilityManager } from "@/components/portfolio/AvailabilityManager";
+import { AppearancePreview } from "@/components/portfolio/templates/AppearancePreview";
+import { TemplateGallery } from "@/components/portfolio/templates/TemplateGallery";
+import { canSaveThroughLegacyPortfolioEndpoint, PORTFOLIO_TEMPLATES } from "@/lib/product/portfolio-templates";
 
 type Portfolio = {
   name: string;
@@ -49,6 +52,16 @@ type Portfolio = {
   theme: string;
   dashboardBackground: string | null;
   websiteBackground: string | null;
+  showHero: boolean;
+  showAbout: boolean;
+  showServices: boolean;
+  showExperience: boolean;
+  showEducation: boolean;
+  showSkills: boolean;
+  showProjects: boolean;
+  showTestimonials: boolean;
+  showInsights: boolean;
+  showContact: boolean;
 };
 
 const emptyPortfolio: Portfolio = {
@@ -74,6 +87,16 @@ const emptyPortfolio: Portfolio = {
   theme: "dark",
   dashboardBackground: "",
   websiteBackground: "",
+  showHero: true,
+  showAbout: true,
+  showServices: true,
+  showExperience: true,
+  showEducation: true,
+  showSkills: true,
+  showProjects: true,
+  showTestimonials: true,
+  showInsights: true,
+  showContact: true,
 };
 
 type PortfolioResponse = Partial<Portfolio>;
@@ -153,7 +176,25 @@ function normalizePortfolio(
     theme: data?.theme ?? "dark",
     dashboardBackground: data?.dashboardBackground ?? "",
     websiteBackground: data?.websiteBackground ?? "",
+    showHero: data?.showHero ?? true,
+    showAbout: data?.showAbout ?? true,
+    showServices: data?.showServices ?? true,
+    showExperience: data?.showExperience ?? true,
+    showEducation: data?.showEducation ?? true,
+    showSkills: data?.showSkills ?? true,
+    showProjects: data?.showProjects ?? true,
+    showTestimonials: data?.showTestimonials ?? true,
+    showInsights: data?.showInsights ?? true,
+    showContact: data?.showContact ?? true,
   };
+}
+
+function portfolioSavePayload(portfolio: Portfolio): Record<string, unknown> {
+  const localPreviewFields: readonly (keyof Portfolio)[] = [
+    "showHero", "showAbout", "showServices", "showExperience", "showEducation",
+    "showSkills", "showProjects", "showTestimonials", "showInsights", "showContact",
+  ];
+  return Object.fromEntries(Object.entries(portfolio).filter(([field]) => !localPreviewFields.includes(field as keyof Portfolio)));
 }
 
 function SectionHeading({
@@ -196,16 +237,19 @@ function AnimatedPanel({
   className = "",
   intensity = "medium",
   delay = 0,
+  id,
 }: {
   children: React.ReactNode;
   className?: string;
   intensity?: "subtle" | "medium" | "strong";
   delay?: number;
+  id?: string;
 }) {
   const shouldReduceMotion = useReducedMotion();
 
   return (
     <motion.div
+      id={id}
       variants={panelVariants}
       initial={shouldReduceMotion ? false : "hidden"}
       whileInView="visible"
@@ -234,6 +278,38 @@ function AnimatedPanel({
   );
 }
 
+function DeferredPortfolioSection({
+  title,
+  description,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  description: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [hasOpened, setHasOpened] = useState(defaultOpen);
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+
+  return (
+    <details
+      open={isOpen}
+      onToggle={(event) => {
+        const open = event.currentTarget.open;
+        setIsOpen(open);
+        if (open) setHasOpened(true);
+      }}
+      className="group rounded-2xl border border-white/10 bg-white/[.025] p-3 sm:p-5"
+    >
+      <summary className="min-h-12 cursor-pointer list-none py-3 text-base font-semibold marker:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#85cde6]">
+        {title} <span className="ml-2 text-sm font-normal text-white/45">{description}</span>
+      </summary>
+      {hasOpened && <div className="pt-4">{children}</div>}
+    </details>
+  );
+}
+
 export default function PortfolioEditorPage() {
   const searchParams = useSearchParams();
   const shouldReduceMotion = useReducedMotion();
@@ -255,12 +331,25 @@ export default function PortfolioEditorPage() {
 
   const [portfolio, setPortfolio] =
     useState<Portfolio>(emptyPortfolio);
+  const [persistedPortfolio, setPersistedPortfolio] =
+    useState<Portfolio>(emptyPortfolio);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [confirmTimezoneReview, setConfirmTimezoneReview] = useState(false);
   const [message, setMessage] = useState("");
+  const isDirty = JSON.stringify(portfolio) !== JSON.stringify(persistedPortfolio);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [isDirty]);
 
   const [backgroundOptions, setBackgroundOptions] =
     useState<BackgroundOption[]>([]);
@@ -306,9 +395,9 @@ export default function PortfolioEditorPage() {
         }
 
         if (!cancelled) {
-          setPortfolio(
-            normalizePortfolio(data.portfolio)
-          );
+          const loaded = normalizePortfolio(data.portfolio);
+          setPortfolio(loaded);
+          setPersistedPortfolio(loaded);
         }
       } catch {
         if (!cancelled) {
@@ -407,6 +496,13 @@ export default function PortfolioEditorPage() {
   ) {
     event.preventDefault();
 
+    if (!canSaveThroughLegacyPortfolioEndpoint(portfolio.published)) {
+      setMessage(
+        "This portfolio is published. Draft-safe saving is not available yet, so these edits were not sent. The public version remains unchanged.",
+      );
+      return;
+    }
+
     setSaving(true);
     setMessage("");
 
@@ -417,7 +513,7 @@ export default function PortfolioEditorPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          ...portfolio,
+          ...portfolioSavePayload(portfolio),
           timezoneReviewConfirmed: confirmTimezoneReview,
           ...(adminUserId ? { adminUserId } : {}),
         }),
@@ -442,6 +538,7 @@ export default function PortfolioEditorPage() {
       setPortfolio(
         normalizePortfolio(data.portfolio)
       );
+      setPersistedPortfolio(normalizePortfolio(data.portfolio));
       setConfirmTimezoneReview(false);
 
       setMessage(
@@ -457,6 +554,10 @@ export default function PortfolioEditorPage() {
   }
 
   async function togglePublishing() {
+    if (portfolio.published && isDirty) {
+      setMessage("Discard local edits before unpublishing so they cannot be included in the publishing request.");
+      return;
+    }
     setPublishing(true);
     setMessage("");
 
@@ -469,7 +570,7 @@ export default function PortfolioEditorPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          ...portfolio,
+          ...portfolioSavePayload(portfolio),
           published: nextPublishedState,
           timezoneReviewConfirmed: confirmTimezoneReview,
           ...(adminUserId ? { adminUserId } : {}),
@@ -500,6 +601,7 @@ export default function PortfolioEditorPage() {
       setPortfolio(
         normalizePortfolio(data.portfolio)
       );
+      setPersistedPortfolio(normalizePortfolio(data.portfolio));
 
       setMessage(
         data.portfolio.published
@@ -653,6 +755,12 @@ export default function PortfolioEditorPage() {
         initial={shouldReduceMotion ? false : "hidden"}
         animate="visible"
       >
+        {isDirty && (
+          <div role="status" className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300/30 bg-amber-300/[0.08] p-4 text-sm text-white/85 sm:flex-row sm:items-center sm:justify-between">
+            <p>{portfolio.published ? "Local unsaved edits. The published portfolio remains unchanged until a draft-safe save is available." : "You have unsaved portfolio edits."}</p>
+            <button type="button" onClick={() => { setPortfolio(persistedPortfolio); setMessage("Local edits discarded."); }} className="rounded-lg border border-white/20 px-3 py-2 text-xs font-semibold hover:bg-white/10">Discard local edits</button>
+          </div>
+        )}
         {/* Admin notice */}
         <AnimatePresence>
           {isAdminEditing && (
@@ -744,6 +852,7 @@ export default function PortfolioEditorPage() {
           </div>
 
           <div className="flex flex-wrap gap-3">
+            {!isAdminEditing && <motion.div whileHover={shouldReduceMotion ? undefined : { y: -2 }} whileTap={shouldReduceMotion ? undefined : { scale: 0.98 }}><Link href="/dashboard/portfolio/professional-tools" className="inline-flex min-h-10 items-center rounded-xl border border-[#85cde6]/25 bg-[#102b43]/35 px-4 py-2.5 text-sm text-[#c4eef8] transition-colors hover:bg-[#102b43]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#85cde6]">Professional Studio</Link></motion.div>}
             {portfolio.slug && portfolio.published && (
               <motion.div
                 whileHover={
@@ -807,21 +916,26 @@ export default function PortfolioEditorPage() {
               : "Your Portfolio"}
           </p>
 
-          <h1 className="mt-4 max-w-4xl text-3xl font-semibold tracking-tight text-white sm:text-5xl">
+          <h1 className="mt-3 max-w-4xl text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             {isAdminEditing
               ? "Manage the professional profile."
               : "Edit your professional profile."}
           </h1>
 
-          <p className="mt-4 max-w-2xl text-base leading-7 text-white/50 sm:text-lg sm:leading-8">
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-white/55 sm:text-base sm:leading-7">
             {isAdminEditing
               ? "Manage the information and professional content belonging to this user."
               : "Manage the information and professional content that appears on your portfolio website."}
           </p>
         </motion.section>
 
+        <nav aria-label="Portfolio editor sections" className="sticky top-2 z-20 mb-6 rounded-2xl border border-white/10 bg-slate-950/80 p-2 shadow-lg backdrop-blur-xl">
+          <ul className="flex min-w-0 flex-wrap gap-1.5">{[["editor-identity", "Profile"], ["editor-contact", "Contact"], ["editor-social", "Online presence"], ["editor-design", "Design"], ["editor-content", "Content"]].map(([id, label]) => <li key={id}><a href={`#${id}`} className="inline-flex min-h-10 items-center rounded-xl px-3 text-xs font-medium text-white/70 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#85cde6]">{label}</a></li>)}</ul>
+        </nav>
+
         {/* Publishing status */}
         <AnimatedPanel
+          id="editor-publishing"
           className="mb-6"
           intensity="strong"
         >
@@ -975,7 +1089,7 @@ export default function PortfolioEditorPage() {
           className="space-y-6"
         >
           {/* Basic information */}
-          <AnimatedPanel>
+          <AnimatedPanel id="editor-identity">
             <SectionHeading
               eyebrow="Identity"
               title="Basic Information"
@@ -1142,7 +1256,7 @@ export default function PortfolioEditorPage() {
           </AnimatedPanel>
 
           {/* Contact information */}
-          <AnimatedPanel>
+          <AnimatedPanel id="editor-contact">
             <SectionHeading
               eyebrow="Reachability"
               title="Contact Information"
@@ -1220,11 +1334,11 @@ export default function PortfolioEditorPage() {
           </AnimatedPanel>
 
           {/* Social profiles */}
-          <AnimatedPanel>
+          <AnimatedPanel id="editor-social">
             <SectionHeading
               eyebrow="Online Presence"
               title="Social Profiles"
-              description="Connect your professional and social media profiles to your portfolio."
+              description="Valid profiles appear in Online Presence on a published portfolio when Contact is enabled. Current account storage supports the existing LinkedIn, Instagram, Facebook, YouTube and TikTok URLs; individual visibility switches and custom ordering need additional persisted fields."
             />
 
             <div className="mt-7 grid gap-5 sm:grid-cols-2">
@@ -1281,7 +1395,7 @@ export default function PortfolioEditorPage() {
           </AnimatedPanel>
 
           {/* Individual design settings */}
-          <AnimatedPanel intensity="strong">
+          <AnimatedPanel id="editor-design" intensity="strong">
             <SectionHeading
               eyebrow="Design Settings"
               title="Personalize your website"
@@ -1306,10 +1420,9 @@ export default function PortfolioEditorPage() {
                   }
                   className={selectClassName}
                 >
-                  <option value="professional">
-                    Professional
-                  </option>
+                  {PORTFOLIO_TEMPLATES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                 </select>
+                <p className="mt-2 text-xs leading-5 text-white/45">All fourteen compositions can be selected while the portfolio is an unpublished draft. Edits to an already published portfolio remain gated until versioned draft saving is available.</p>
               </div>
 
               <div>
@@ -1555,6 +1668,13 @@ export default function PortfolioEditorPage() {
                 selected backgrounds.
               </p>
             </div>
+
+            <AppearancePreview />
+            <TemplateGallery
+              portfolio={portfolio}
+              currentTemplate={portfolio.template}
+              adminUserId={adminUserId}
+            />
           </AnimatedPanel>
 
           {/* Sticky save bar */}
@@ -1668,6 +1788,7 @@ export default function PortfolioEditorPage() {
 
         {/* Portfolio content management */}
         <motion.section
+          id="editor-content"
           variants={panelVariants}
           className="mt-14 space-y-8"
         >
@@ -1676,17 +1797,18 @@ export default function PortfolioEditorPage() {
               Portfolio Content
             </p>
 
-            <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
               {isAdminEditing
                 ? "Manage this professional website."
                 : "Build your professional website."}
             </h2>
 
             <p className="mt-3 max-w-3xl text-sm leading-7 text-white/45 sm:text-base">
-              Manage the content that powers each section of
-              the public portfolio. Changes are connected to
-              the portfolio engine and displayed through the
-              professional website.
+              Manage the portfolio sections available below.
+              Awards, publications separate from insights,
+              community involvement, recommendations separate
+              from testimonials, and custom sections do not
+              have saved content fields in this version.
             </p>
           </div>
 
@@ -1697,45 +1819,31 @@ export default function PortfolioEditorPage() {
             viewport={{ once: true, amount: 0.025 }}
             className="space-y-8"
           >
-            <motion.div variants={panelVariants}>
-              <ServicesManager />
-            </motion.div>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Services" description="Offers and service details"><ServicesManager /></DeferredPortfolioSection></motion.div>
 
-            <motion.div variants={panelVariants}>
-              <ExperienceManager />
-            </motion.div>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Experience" description="Roles and career history" defaultOpen><ExperienceManager /></DeferredPortfolioSection></motion.div>
 
-            <motion.div variants={panelVariants}>
-              <SkillsManager />
-            </motion.div>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Expertise" description="Skills and capabilities"><SkillsManager /></DeferredPortfolioSection></motion.div>
 
-            <motion.div variants={panelVariants}>
-              <ProjectsManager />
-            </motion.div>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Projects" description="Selected work and portfolio items"><ProjectsManager /></DeferredPortfolioSection></motion.div>
 
-            <motion.div variants={panelVariants}>
-              <TestimonialsManager />
-            </motion.div>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Testimonials" description="Recommendations from others"><TestimonialsManager /></DeferredPortfolioSection></motion.div>
 
-            <motion.div variants={panelVariants}>
-              <InsightsManager />
-            </motion.div>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Insights" description="Articles and published insight"><InsightsManager /></DeferredPortfolioSection></motion.div>
 
-            <motion.div variants={panelVariants}>
-              <PostsManager />
-            </motion.div>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Posts" description="Portfolio updates"><PostsManager /></DeferredPortfolioSection></motion.div>
 
-            <motion.div variants={panelVariants}>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Consultations" description="Booking types">
               <ConsultationTypesManager
                 adminUserId={adminUserId}
               />
-            </motion.div>
+            </DeferredPortfolioSection></motion.div>
 
-            <motion.div variants={panelVariants}>
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Availability" description="Appointment schedule">
               <AvailabilityManager
                 adminUserId={adminUserId}
               />
-            </motion.div>
+            </DeferredPortfolioSection></motion.div>
           </motion.div>
         </motion.section>
       </motion.div>

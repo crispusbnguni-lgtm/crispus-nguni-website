@@ -11,6 +11,7 @@ import {
   getWebAuthnConfig,
 } from "@/lib/webauthn";
 import { checkPasskeyRateLimit } from "@/lib/rate-limit";
+import { reportAuthOperationFailure } from "@/lib/auth-diagnostics";
 
 export const runtime = "nodejs";
 
@@ -228,7 +229,7 @@ export async function POST(request: Request) {
       return errorResponse("This passkey is already registered.", 409);
     }
 
-    console.error("Passkey registration verification error:", error);
+    reportAuthOperationFailure("PASSKEY_REGISTER_VERIFY", error);
 
     return errorResponse(
       "Unable to verify this passkey. Please try again.",

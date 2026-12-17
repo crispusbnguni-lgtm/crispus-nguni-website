@@ -48,11 +48,20 @@ registerHooks({
         shortCircuit: true,
       };
     }
+    if (specifier === "@/lib/bounded-request-body") {
+      return { url: new URL("../src/lib/bounded-request-body.ts", import.meta.url).href, shortCircuit: true };
+    }
     if (specifier === "@/lib/portfolio-public") {
       return { url: new URL("../src/lib/portfolio-public.ts", import.meta.url).href, shortCircuit: true };
     }
     if (specifier === "@/lib/consultations/availability") {
       return { url: new URL("../src/lib/consultations/availability.ts", import.meta.url).href, shortCircuit: true };
+    }
+    if (specifier === "@/lib/product/portfolio-templates") {
+      return { url: new URL("../src/lib/product/portfolio-templates.ts", import.meta.url).href, shortCircuit: true };
+    }
+    if (specifier === "@/lib/product/social-profiles") {
+      return { url: new URL("../src/lib/product/social-profiles.ts", import.meta.url).href, shortCircuit: true };
     }
     if (specifier === "./timezone-core") {
       return { url: new URL("../src/lib/consultations/timezone-core.ts", import.meta.url).href, shortCircuit: true };
@@ -102,6 +111,8 @@ test("unsafe links, background values and malformed bodies are rejected", async 
   for (const body of [
     null,
     { ...base, website: "javascript:alert(1)" },
+    { ...base, instagram: "https://example.invalid/profile" },
+    { ...base, youtube: "http://youtube.com/@sample" },
     { ...base, profileImage: "data:image/svg+xml,<svg/>" },
     { ...base, websiteBackground: "url(javascript:alert(1))" },
   ]) {
@@ -131,4 +142,19 @@ test("valid owner update saves public state without trusting forged identity or 
   assert.equal("userId" in globalThis.__portfolioApi.updateCalls[0].data, false);
   assert.equal("role" in globalThis.__portfolioApi.updateCalls[0].data, false);
   assert.equal(response.headers.get("cache-control"), "no-store");
+});
+
+test("only the fourteen registered template IDs can be saved", async () => {
+  const { PORTFOLIO_TEMPLATES } = await import("../src/lib/product/portfolio-templates.ts");
+  const origin = "https://crispus.example";
+  for (const { id } of PORTFOLIO_TEMPLATES) {
+    globalThis.__portfolioApi = { user: { id: "owner-id", role: "USER" }, updateCalls: [], lookupCalls: [] };
+    const response = await PUT(request("PUT", { name: "Owner", title: "Designer", template: id }, { origin }));
+    assert.equal(response.status, 200, id);
+    assert.equal(globalThis.__portfolioApi.updateCalls[0].data.template, id);
+  }
+  globalThis.__portfolioApi = { user: { id: "owner-id", role: "USER" }, updateCalls: [], lookupCalls: [] };
+  const invalid = await PUT(request("PUT", { name: "Owner", title: "Designer", template: "unregistered-layout" }, { origin }));
+  assert.equal(invalid.status, 400);
+  assert.equal(globalThis.__portfolioApi.updateCalls.length, 0);
 });

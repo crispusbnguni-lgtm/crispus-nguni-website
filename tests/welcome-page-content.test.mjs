@@ -7,6 +7,7 @@ import {
   safeWelcomePageHref,
   resolveWelcomePageContent,
   resolveWelcomePageBackground,
+  welcomePageBackgroundPositionClass,
 } from "../src/lib/welcome-page.ts";
 
 test("complete default CMS content passes server-side validation", () => {
@@ -72,7 +73,9 @@ test("background renderer keeps configured media, has a failure event and respec
   assert.match(source, /autoPlay=\{mayAnimateVideo\}/);
   assert.match(source, /loop=\{mayAnimateVideo\}/);
   assert.match(source, /objectPosition: safePosition\(backgroundPosition\)/);
-  assert.match(source, /pointer-events-none fixed inset-0/);
+  assert.match(source, /pointer-events-none \$\{welcomePageBackgroundPositionClass\(contained\)\} inset-0/);
+  assert.equal(welcomePageBackgroundPositionClass(false), "fixed");
+  assert.equal(welcomePageBackgroundPositionClass(true), "absolute");
 });
 
 test("Welcome CMS content exposes SEO and section ordering without invalidating legacy records", () => {

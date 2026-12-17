@@ -1,3 +1,5 @@
+import { PortfolioRichText } from "@/components/portfolio/PortfolioRichText";
+
 type Experience = {
   id: string;
   jobTitle: string;
@@ -110,9 +112,7 @@ export function ExperienceSection({
                   </div>
 
                   {experience.description && (
-                    <p className="mt-6 max-w-4xl text-base leading-8 text-white/50">
-                      {experience.description}
-                    </p>
+                    <PortfolioRichText text={experience.description} className="mt-6 max-w-4xl text-base leading-7 text-white/65" />
                   )}
                 </div>
               </article>

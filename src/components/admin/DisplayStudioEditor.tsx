@@ -1114,6 +1114,7 @@ export function DisplayStudioEditor({
                   </div>
 
                   <LensGlass
+                    useResolvedAppearance={mode === "personal"}
                     className={`relative isolate min-w-0 overflow-hidden rounded-3xl border p-4 sm:p-5 ${
                       reduceMotion ? "" : "transition-all duration-500"
                     }`}

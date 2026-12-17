@@ -11,6 +11,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   if (specifier === "@/lib/consultations/timezone-core") return { url: new URL("../src/lib/consultations/timezone-core.ts", import.meta.url).href, shortCircuit: true };
   if (specifier === "@/lib/personal-workspace-academics-core") return { url: new URL("../src/lib/personal-workspace-academics-core.ts", import.meta.url).href, shortCircuit: true };
   if (specifier === "@/lib/personal-workspace-planning") return { url: data("export async function withWorkspaceTransaction(){throw new Error('Unexpected mutation helper call');}"), shortCircuit: true };
+  if (specifier === "@/lib/academic-intelligence-service") return { url: data("export async function computeAcademicIntelligenceForOwner(){throw new Error('Unexpected intelligence helper call');}"), shortCircuit: true };
   return nextResolve(specifier, context);
 } });
 

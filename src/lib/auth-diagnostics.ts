@@ -10,12 +10,23 @@ export const AUTH_DIAGNOSTIC_OPERATIONS = [
   "MFA_SESSION_CREATE",
   "MFA_ENROLLMENT_SETUP",
   "MFA_ENROLLMENT_CONFIRM",
+  "MFA_SETTINGS_READ",
+  "MFA_SETTINGS_MUTATION",
+  "AUTH_SESSION_LOOKUP",
+  "LOGOUT",
+  "PASSKEY_LIST",
+  "PASSKEY_RENAME",
+  "PASSKEY_REVOKE",
+  "PASSKEY_LOGIN_OPTIONS",
+  "PASSKEY_REGISTER_OPTIONS",
+  "PASSKEY_REGISTER_VERIFY",
+  "PASSKEY_LOGIN_VERIFY",
 ] as const;
 
 export type AuthDiagnosticOperation = (typeof AUTH_DIAGNOSTIC_OPERATIONS)[number];
 
 const operations = new Set<string>(AUTH_DIAGNOSTIC_OPERATIONS);
-const prismaCodes = new Set(["P1000", "P1001", "P1002", "P2021", "P2022", "P2034"]);
+const prismaCodes = new Set(["P1000", "P1001", "P1002", "P1008", "P1017", "P2021", "P2022", "P2024", "P2034"]);
 const missingColumnNames = [
   "accountStatus",
   "accountStatusReason",
@@ -58,6 +69,20 @@ function prismaCode(error: unknown): string | null {
   }
 }
 
+function prismaFailureClassification(code: string | null): { category: string; retryable: boolean } | null {
+  switch (code) {
+    case "P1001": return { category: "DATABASE_UNREACHABLE", retryable: true };
+    case "P1002":
+    case "P1008": return { category: "DATABASE_TIMEOUT", retryable: true };
+    case "P1017": return { category: "DATABASE_CONNECTION_CLOSED", retryable: true };
+    case "P2021":
+    case "P2022": return { category: "DATABASE_SCHEMA_MISMATCH", retryable: false };
+    case "P2024": return { category: "DATABASE_POOL_ACQUISITION_TIMEOUT", retryable: true };
+    case "P2034": return { category: "DATABASE_TRANSACTION_CONFLICT", retryable: true };
+    default: return null;
+  }
+}
+
 function missingColumn(error: unknown, code: string | null): string | null {
   if (code !== "P2022" || !error || typeof error !== "object") return null;
   try {
@@ -77,11 +102,16 @@ function missingColumn(error: unknown, code: string | null): string | null {
 export function reportAuthOperationFailure(
   operation: AuthDiagnosticOperation,
   error: unknown,
+  durationMs?: number,
 ): void {
   try {
     if (!operations.has(operation)) return;
     const code = prismaCode(error);
     const column = missingColumn(error, code);
+    const classification = prismaFailureClassification(code);
+    const safeDuration = typeof durationMs === "number" && Number.isFinite(durationMs)
+      ? Math.max(0, Math.min(600_000, Math.round(durationMs)))
+      : null;
     console.error(JSON.stringify({
       level: "error",
       event: "AUTHENTICATION_OPERATION_FAILED",
@@ -89,6 +119,8 @@ export function reportAuthOperationFailure(
       occurredAt: new Date().toISOString(),
       correlationId: randomUUID(),
       errorClass: safeErrorClass(error),
+      ...(safeDuration !== null ? { durationMs: safeDuration } : {}),
+      ...(classification ? { failureCategory: classification.category, retryable: classification.retryable } : {}),
       ...(code ? { prismaCode: code } : {}),
       ...(column ? { missingSchemaColumn: column } : {}),
     }));

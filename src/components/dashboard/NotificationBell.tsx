@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { LiquidLensSurface } from "@/components/ui/LiquidLensSurface";
+import { notificationCategoryLabel, notificationMessagePreview } from "@/lib/product/notification-presentation";
 
 type NotificationItem = {
   id: string;
@@ -62,6 +63,7 @@ export function NotificationBell() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [updating, setUpdating] = useState(false);
+  const [hidePreviews, setHidePreviews] = useState(true);
 
 
   const panelRef = useRef<HTMLDivElement>(null);
@@ -456,6 +458,10 @@ export function NotificationBell() {
                         </p>
                       </div>
 
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button type="button" aria-pressed={hidePreviews} onClick={() => setHidePreviews((hidden) => !hidden)} className="rounded-xl border border-white/15 px-2.5 py-2 text-[10px] text-white/65 hover:bg-white/[.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D9A441]/60">
+                          {hidePreviews ? "Show previews" : "Hide previews"}
+                        </button>
                       <AnimatePresence initial={false}>
                         {unreadCount > 0 && (
                           <motion.button
@@ -485,6 +491,7 @@ export function NotificationBell() {
                           </motion.button>
                         )}
                       </AnimatePresence>
+                      </div>
                     </div>
 
                     <AnimatePresence initial={false}>
@@ -653,9 +660,7 @@ export function NotificationBell() {
 
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-start justify-between gap-3">
-                                      <p className="text-sm font-medium leading-5 text-white transition-colors duration-200 group-hover:text-[#F4D79A]">
-                                        {notification.title}
-                                      </p>
+                                      <div className="min-w-0"><span className="mb-1 inline-flex rounded-full border border-white/10 px-2 py-0.5 text-[9px] font-medium text-white/45">{notificationCategoryLabel(notification.type)}</span><p className="text-sm font-medium leading-5 text-white transition-colors duration-200 group-hover:text-[#F4D79A]">{notification.title}</p></div>
 
                                       {!notification.readAt && (
                                         <span className="mt-1 shrink-0 rounded-full border border-[#D9A441]/20 bg-[#D9A441]/[0.09] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-[#E7BD68]">
@@ -664,8 +669,8 @@ export function NotificationBell() {
                                       )}
                                     </div>
 
-                                    <p className="mt-1 break-words text-xs leading-5 text-white/65">
-                                      {notification.message}
+                                    <p className={`mt-1 break-words text-xs leading-5 ${hidePreviews ? "text-white/35 italic" : "text-white/65"}`}>
+                                      {notificationMessagePreview(notification.message, hidePreviews)}
                                     </p>
 
                                     <p className="mt-2 text-[10px] tracking-wide text-white/40">

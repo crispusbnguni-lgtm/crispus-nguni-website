@@ -1,0 +1,40 @@
+.hero:has([data-exam-focus="true"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 85% 15%, color-mix(in srgb, #6e9fd4 9%, transparent), transparent 65%);
+}
+
+:global([data-reduce-transparency="true"]) .hero:has([data-exam-focus="true"])::before,
+:global([data-high-contrast="true"]) .hero:has([data-exam-focus="true"])::before {
+  content: none;
+}
+
+@media (forced-colors: active), (prefers-reduced-transparency: reduce) {
+  .hero:has([data-exam-focus="true"])::before {
+    content: none;
+  }
+}
+
+.hero:has([data-context-atmosphere])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 85% 15%, color-mix(in srgb, var(--context-tint, #6e9fd4) 9%, transparent), transparent 65%);
+}
+
+.hero:has([data-context-atmosphere="achievement"]) { --context-tint: #b29a61; }
+.hero:has([data-context-atmosphere="appointment"]) { --context-tint: #779cb7; }
+.hero:has([data-context-atmosphere="rest"]) { --context-tint: #8891b8; }
+
+:global([data-reduce-transparency="true"]) .hero:has([data-context-atmosphere])::before,
+:global([data-high-contrast="true"]) .hero:has([data-context-atmosphere])::before {
+  content: none;
+}
+@media (forced-colors: active), (prefers-reduced-transparency: reduce) {
+  .hero:has([data-context-atmosphere])::before { content: none; }
+}

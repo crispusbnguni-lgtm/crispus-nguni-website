@@ -109,7 +109,7 @@ registerHooks({
 });
 
 state.prisma = prisma;
-const [{ POST: emailLogin }, { POST: magicVerify }, { POST: passkeyVerify }, { verifyPhoneOtp }, googleCallback, { POST: mfaComplete }] = await Promise.all([
+const [{ POST: emailLogin }, { POST: magicVerify }, { POST: passkeyVerify }, { sendPhoneOtp, verifyPhoneOtp }, googleCallback, { POST: mfaComplete }] = await Promise.all([
   import("../src/app/api/auth/login/route.ts"),
   import("../src/app/api/auth/magic-link/verify/route.ts"),
   import("../src/app/api/auth/passkey/login/verify/route.ts"),
@@ -232,6 +232,18 @@ test("unverified Super Admin phone identity remains exempt while MFA stays manda
   assert.equal((await responseBody(response)).pending, "enrollment");
   assert.equal(state.sessions.length, 0);
   assert.equal(state.exemptionCalls.some(([, method]) => method === "PHONE"), true);
+});
+
+test("phone auth rejects oversized JSON before rate-limit or provider work", async () => {
+  reset();
+  const oversized = new Request("https://example.test/auth/phone/signin/send", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: `{"phone":"+254712345678","padding":"${"x".repeat(8 * 1024)}"}`,
+  });
+  const response = await sendPhoneOtp(oversized, "signin");
+  assert.equal(response.status, 400);
+  assert.equal(state.rateLimitCalls, 0);
 });
 
 test("ordinary verified users retain the no-MFA session path through the same boundary", async () => {

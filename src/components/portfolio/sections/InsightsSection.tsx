@@ -1,3 +1,5 @@
+import { PortfolioRichText } from "@/components/portfolio/PortfolioRichText";
+
 type Insight = {
   id: string;
   title: string;
@@ -142,9 +144,7 @@ export function InsightsSection({
                 </h3>
 
                 {insight.excerpt && (
-                  <p className="mt-4 text-sm leading-7 text-white/45">
-                    {insight.excerpt}
-                  </p>
+                  <PortfolioRichText text={insight.excerpt} className="mt-4 text-sm leading-6 text-white/65" />
                 )}
 
                 <div className="mt-6 flex items-center justify-between gap-4">

@@ -11,6 +11,7 @@ import {
   consumeWebAuthnChallenge,
   getWebAuthnConfig,
 } from "@/lib/webauthn";
+import { reportAuthOperationFailure } from "@/lib/auth-diagnostics";
 
 export const runtime = "nodejs";
 
@@ -212,7 +213,7 @@ export async function POST(request: Request) {
     if (completion.status !== "session") setPendingAuthenticationCookie(response, completion);
     return response;
   } catch (error) {
-    console.error("Passkey login verification error:", error);
+    reportAuthOperationFailure("PASSKEY_LOGIN_VERIFY", error);
 
     return errorResponse(
       "Unable to verify this passkey. Please try again.",

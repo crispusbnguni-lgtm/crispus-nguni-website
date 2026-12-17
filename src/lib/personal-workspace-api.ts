@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { BoundedRequestBodyError, readBoundedRequestText } from "@/lib/bounded-request-body";
 
 export const WORKSPACE_NO_STORE = { "Cache-Control": "no-store" };
 
@@ -16,11 +17,14 @@ export async function workspaceApiUser(request: Request, mutation = false) {
 }
 
 export async function workspaceJson(request: Request, maxBytes = 64_000): Promise<{ success: true; value: unknown } | { success: false; response: NextResponse }> {
-  const length = request.headers.get("content-length");
-  if (length && (!/^\d+$/.test(length) || Number(length) > maxBytes)) return { success: false, response: NextResponse.json({ success: false, message: "Request is too large." }, { status: 413, headers: WORKSPACE_NO_STORE }) };
+  let text: string;
   try {
-    const text = await request.text();
-    if (Buffer.byteLength(text, "utf8") > maxBytes) return { success: false, response: NextResponse.json({ success: false, message: "Request is too large." }, { status: 413, headers: WORKSPACE_NO_STORE }) };
+    text = await readBoundedRequestText(request, maxBytes);
+  } catch (error) {
+    const tooLarge = error instanceof BoundedRequestBodyError && error.reason === "too-large";
+    return { success: false, response: NextResponse.json({ success: false, message: tooLarge ? "Request is too large." : "Invalid JSON request." }, { status: tooLarge ? 413 : 400, headers: WORKSPACE_NO_STORE }) };
+  }
+  try {
     return { success: true, value: JSON.parse(text) as unknown };
   } catch {
     return { success: false, response: NextResponse.json({ success: false, message: "Invalid JSON request." }, { status: 400, headers: WORKSPACE_NO_STORE }) };

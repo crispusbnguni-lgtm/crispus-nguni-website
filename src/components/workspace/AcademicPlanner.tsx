@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -23,8 +24,10 @@ import {
   BookOpen,
 } from "lucide-react";
 import { WorkspaceSectionNav } from "@/components/workspace/WorkspaceSectionNav";
+import { AcademicSectionNav } from "@/components/workspace/AcademicSectionNav";
 import { LiquidLensSurface } from "@/components/ui/LiquidLensSurface";
 import { AcademicProgressPanel } from "@/components/workspace/AcademicProgressPanel";
+import { academicPlannerRequestPaths } from "@/lib/academic-planner-load-plan";
 
 type Section =
   | "overview"
@@ -188,45 +191,13 @@ const sections: Record<
   },
 };
 
-const academicLinks = [
-  {
-    key: "overview",
-    label: "Overview",
-    href: "/dashboard/workspace/academics",
-  },
-  {
-    key: "courses",
-    label: "Courses",
-    href: "/dashboard/workspace/academics/courses",
-  },
-  {
-    key: "assignments",
-    label: "Assignments",
-    href: "/dashboard/workspace/academics/assignments",
-  },
-  {
-    key: "exams",
-    label: "Examinations",
-    href: "/dashboard/workspace/academics/exams",
-  },
-  {
-    key: "timetable",
-    label: "Timetable",
-    href: "/dashboard/workspace/academics/timetable",
-  },
-  {
-    key: "study",
-    label: "Study Planner",
-    href: "/dashboard/workspace/academics/study",
-  },
-] as const;
-
 async function readJson<T>(response: Response): Promise<T> {
-  const json = (await response.json()) as JsonResponse<T>;
+  const json = (await response.json().catch(() => null)) as JsonResponse<T> | null;
 
-  if (!response.ok || !json.success || json.data === undefined) {
+  if (!response.ok || !json?.success || json.data === undefined) {
+    const route = response.url ? new URL(response.url).pathname : "academic workspace request";
     throw new Error(
-      json.message || "Unable to load academic workspace data.",
+      `${json?.message || "Unable to load academic workspace data."} (HTTP ${response.status} · ${route})`,
     );
   }
 
@@ -333,7 +304,6 @@ function Panel({
 }) {
   return (
     <LiquidLensSurface
-      radius={22}
       className={`p-4 sm:p-6 ${className}`}
     >
       {children}
@@ -418,8 +388,10 @@ export function AcademicPlanner({
   const [yearFilter, setYearFilter] = useState("");
   const [termFilter, setTermFilter] = useState("");
   const [courseFilter, setCourseFilter] = useState("");
+  const requestGeneration = useRef(0);
 
   const load = useCallback(async () => {
+    const generation = ++requestGeneration.current;
     setLoading(true);
     setError("");
 
@@ -435,93 +407,68 @@ export function AcademicPlanner({
           ),
         );
 
-      const overview = await get<{
-        timezone: string;
-        profile: Record<string, unknown> | null;
-      }>("overview");
-
-      const zone = overview.timezone || "Africa/Nairobi";
-
-      setTimezone(zone);
-      setProfile(overview.profile);
-
-      const preferenceResponse = await fetch("/api/dashboard/workspace", { cache: "no-store", credentials: "same-origin" });
-      if (preferenceResponse.ok) {
-        const preferenceData = await preferenceResponse.json() as { success?: boolean; preferences?: { workingHoursStart?: string; workingHoursEnd?: string } };
-        if (preferenceData.success && preferenceData.preferences) setWorkingHours({ start: preferenceData.preferences.workingHoursStart ?? "09:00", end: preferenceData.preferences.workingHoursEnd ?? "17:00" });
+      const paths = academicPlannerRequestPaths(section);
+      const needsOverview = paths.includes("overview");
+      const overview = needsOverview
+        ? await get<{ timezone: string; profile: Record<string, unknown> | null }>("overview")
+        : null;
+      const zone = overview?.timezone || "Africa/Nairobi";
+      if (generation !== requestGeneration.current) return;
+      if (overview) {
+        setTimezone(zone);
+        setProfile(overview.profile);
       }
 
+      const work = paths.filter((path) => !["overview", "preferences", "calendar", "tasks", "projects"].includes(path));
+      const entries = await Promise.all(work.map(async (path) => [path, await get<unknown>(path)] as const));
+      const data = Object.fromEntries(entries);
+
       const today = localDay(zone);
-
-      const [
-        yearRows,
-        termRows,
-        courseRows,
-        assignmentRows,
-        examRows,
-        studyRows,
-        ruleRows,
-        calendar,
-        taskData,
-        projectData,
-      ] = await Promise.all([
-        get<AcademicYear[]>("years"),
-        get<AcademicTerm[]>("terms"),
-        get<AcademicCourse[]>("courses"),
-        get<AcademicActivity[]>("assignments"),
-        get<AcademicActivity[]>("exams"),
-        get<AcademicActivity[]>("study"),
-        get<ClassRule[]>("timetable"),
-        get<{
-          events: CalendarEvent[];
-          conflicts: typeof conflicts;
-        }>(
-          `calendar?from=${today}&to=${dayOffset(
-            today,
-            calendarSpan - 1,
-          )}`,
-        ),
-        readJson<Array<{ id: string; title: string }>>(
-          await fetch(
-            "/api/dashboard/workspace/tasks?limit=200",
-            {
-              cache: "no-store",
-              credentials: "same-origin",
-            },
-          ),
-        ),
-        readJson<Array<{ id: string; name: string }>>(
-          await fetch(
-            "/api/dashboard/workspace/projects",
-            {
-              cache: "no-store",
-              credentials: "same-origin",
-            },
-          ),
-        ),
+      const [preferenceResult, calendarResult, taskResult, projectResult] = await Promise.all([
+        paths.includes("preferences")
+          ? fetch("/api/dashboard/workspace", { cache: "no-store", credentials: "same-origin" }).then(async (response) => response.ok ? await response.json() as { success?: boolean; preferences?: { workingHoursStart?: string; workingHoursEnd?: string } } : null)
+          : Promise.resolve(null),
+        paths.includes("calendar")
+          ? get<{ events: CalendarEvent[]; conflicts: typeof conflicts }>(`calendar?from=${today}&to=${dayOffset(today, calendarSpan - 1)}`)
+          : Promise.resolve(null),
+        paths.includes("tasks")
+          ? (async () => readJson<Array<{ id: string; title: string }>>(await fetch("/api/dashboard/workspace/tasks?limit=200", { cache: "no-store", credentials: "same-origin" })))()
+          : Promise.resolve(null),
+        paths.includes("projects")
+          ? (async () => readJson<Array<{ id: string; name: string }>>(await fetch("/api/dashboard/workspace/projects", { cache: "no-store", credentials: "same-origin" })))()
+          : Promise.resolve(null),
       ]);
-
-      setYears(yearRows);
-      setTerms(termRows);
-      setCourses(courseRows);
-      setAssignments(assignmentRows);
-      setExams(examRows);
-      setStudy(studyRows);
-      setRules(ruleRows);
-      setEvents(calendar.events);
-      setConflicts(calendar.conflicts);
-      setTasks(taskData);
-      setProjects(projectData);
+      if (preferenceResult?.success && preferenceResult.preferences && generation === requestGeneration.current) {
+        setWorkingHours({ start: preferenceResult.preferences.workingHoursStart ?? "09:00", end: preferenceResult.preferences.workingHoursEnd ?? "17:00" });
+      }
+      if (calendarResult) data.calendar = calendarResult;
+      if (taskResult) data.tasks = taskResult;
+      if (projectResult) data.projects = projectResult;
+      if (generation !== requestGeneration.current) return;
+      if (data.years) setYears(data.years as AcademicYear[]);
+      if (data.terms) setTerms(data.terms as AcademicTerm[]);
+      if (data.courses) setCourses(data.courses as AcademicCourse[]);
+      if (data.assignments) setAssignments(data.assignments as AcademicActivity[]);
+      if (data.exams) setExams(data.exams as AcademicActivity[]);
+      if (data.study) setStudy(data.study as AcademicActivity[]);
+      if (data.timetable) setRules(data.timetable as ClassRule[]);
+      if (data.calendar) {
+        const calendar = data.calendar as { events: CalendarEvent[]; conflicts: typeof conflicts };
+        setEvents(calendar.events);
+        setConflicts(calendar.conflicts);
+      }
+      if (data.tasks) setTasks(data.tasks as Array<{ id: string; title: string }>);
+      if (data.projects) setProjects(data.projects as Array<{ id: string; name: string }>);
     } catch (cause) {
-      setError(
+      if (generation === requestGeneration.current) setError(
         cause instanceof Error
           ? cause.message
           : "Unable to load academic workspace data.",
       );
     } finally {
-      setLoading(false);
+      if (generation === requestGeneration.current) setLoading(false);
     }
-  }, [calendarSpan]);
+  }, [calendarSpan, section]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -711,7 +658,7 @@ export function AcademicPlanner({
   ];
 
   return (
-    <main className="mx-auto grid w-full max-w-7xl gap-6 px-4 pb-20 pt-7 text-white sm:px-6 lg:px-8">
+    <main className="mx-auto grid w-full max-w-7xl gap-4 px-4 pb-16 pt-5 text-white sm:px-6 lg:px-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.2em] text-[#D9A441]">
@@ -719,7 +666,7 @@ export function AcademicPlanner({
             Personal Intelligence Workspace
           </p>
 
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
             {sections[section].title}
           </h1>
 
@@ -750,43 +697,7 @@ export function AcademicPlanner({
 
       <WorkspaceSectionNav active={sections[section].active} />
 
-      {/* Academics navigation */}
-      <LiquidLensSurface
-        radius={22}
-        intensity="subtle"
-        className="w-full p-2"
-      >
-        <nav
-          aria-label="Academic sections"
-          className="flex w-full items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {academicLinks.map((item) => {
-            const isActive = section === item.key;
-
-            return (
-              <Link
-                key={item.key}
-                href={item.href}
-                aria-current={isActive ? "page" : undefined}
-                className={`group relative inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border px-3.5 text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9A441] ${
-                  isActive
-                    ? "border-[#D9A441]/35 bg-[#D9A441]/10 text-[#F2CF86] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_18px_rgba(217,164,65,0.06)]"
-                    : "border-transparent text-white/55 hover:border-white/10 hover:bg-white/[.06] hover:text-white"
-                }`}
-              >
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-3 -bottom-px h-px bg-gradient-to-r from-transparent via-[#D9A441]/70 to-transparent"
-                  />
-                )}
-
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
-      </LiquidLensSurface>
+      <AcademicSectionNav active={section} />
 
       {error && (
         <div

@@ -173,7 +173,9 @@ export function normalizePersonalContext(input: {
   workspaceDatabases?: unknown;
   finance?: unknown;
   nutritionSummary?: unknown;
-}): IntelligenceEvidence[] {
+}, now = new Date()): IntelligenceEvidence[] {
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) throw new Error("A valid reference time is required.");
   const output: IntelligenceEvidence[] = [];
   const append = (rows: Array<Record<string, unknown>>, source: IntelligenceSource, kind: IntelligenceRecordKind, destination: string) => {
     for (const row of rows) {
@@ -229,7 +231,8 @@ export function normalizePersonalContext(input: {
         const percent = typeof row.percent === "number" && Number.isFinite(row.percent) ? row.percent : null;
         const dueAt = kind === "reminder" ? isoDate(row.remindAt) : kind === "goal" ? isoDate(row.targetOn) : kind === "debt" ? isoDate(row.nextDueOn) : null;
         const targetAt = kind === "goal" ? dueAt : null;
-        const lowGoalProgress = kind === "goal" && typeof row.progressPercent === "number" && row.progressPercent < 20 && targetAt !== null && dayMs(targetAt) >= Date.now() && dayMs(targetAt) <= Date.now() + 90 * 86_400_000;
+        const targetAtMs = targetAt === null ? null : dayMs(targetAt);
+        const lowGoalProgress = kind === "goal" && typeof row.progressPercent === "number" && row.progressPercent < 20 && targetAtMs !== null && targetAtMs >= nowMs && targetAtMs <= nowMs + 90 * 86_400_000;
         const debtIncomplete = kind === "debt" && (row.interestType === "UNKNOWN" || row.repaymentAmount === null || row.repaymentAmount === undefined || !row.nextDueOn);
         const status = kind === "budget" && percent !== null && percent > 100 ? "BUDGET_OVERRUN" : lowGoalProgress ? "GOAL_PROGRESS_LOW" : debtIncomplete ? "FINANCIAL_RECORD_INCOMPLETE" : safeText(row.status) ?? "RECORDED";
         output.push({ id, source: "PERSONAL_FINANCE", kind: "FINANCE_RECORD", title: `${kind}: ${category}${currency ? ` (${currency})` : ""}`, status, dueAt, startsAt: null, endsAt: null, updatedAt: recordUpdatedAt, confidence: "OWNER_ENTERED", destination: "/dashboard/workspace/finance" });

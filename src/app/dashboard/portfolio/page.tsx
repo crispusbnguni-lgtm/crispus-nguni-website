@@ -2,6 +2,8 @@
 import { Suspense } from "react";
 import { LiquidLensSurface } from "@/components/ui/LiquidLensSurface";
 import PortfolioEditor from "./PortfolioEditor";
+import { requireUser } from "../../../lib/authorization";
+import { PersonalAppearanceControlPanel, PersonalAppearanceProvider } from "@/components/appearance/PersonalAppearanceProvider";
 
 function PortfolioLoading() {
   return (
@@ -97,10 +99,14 @@ function PortfolioLoading() {
   );
 }
 
-export default function PortfolioPage() {
+export default async function PortfolioPage() {
+  const user = await requireUser();
   return (
-    <Suspense fallback={<PortfolioLoading />}>
-      <PortfolioEditor />
-    </Suspense>
+    <PersonalAppearanceProvider accountId={user.id} scope="portfolio">
+      <PersonalAppearanceControlPanel scope="portfolio" />
+      <Suspense fallback={<PortfolioLoading />}>
+        <PortfolioEditor />
+      </Suspense>
+    </PersonalAppearanceProvider>
   );
 }

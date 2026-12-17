@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { inspectMigrationLayout } from "../scripts/check-migrations.mjs";
+import { inspectMigrationLayout, inspectMigrationManifest } from "../scripts/check-migrations.mjs";
 
 const roots = new Set();
 
@@ -25,6 +25,35 @@ function addMigration(root, name, sql = "-- test migration\n", extraFiles = []) 
 function codes(result) {
   return result.findings.map((item) => item.code);
 }
+
+test("blocks migration preflight when local migration files are absent from the integrity manifest", () => {
+  const root = makeRoot();
+  addMigration(root, "20261201120000_unmanifested_step");
+  const manifestPath = join(root, "manifest.md");
+  writeFileSync(manifestPath, "# empty manifest\n");
+
+  const findings = inspectMigrationManifest({ migrationRoot: root, manifestPath });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].severity, "error");
+  assert.equal(findings[0].code, "MIGRATION_MANIFEST_ENTRY_MISSING");
+  assert.match(findings[0].message, /20261201120000_unmanifested_step/);
+});
+
+test("blocks migration preflight when local SQL differs from its recorded successful checksum", () => {
+  const root = makeRoot();
+  addMigration(root, "20261201120000_changed_step", "-- changed\n");
+  const manifestPath = join(root, "manifest.md");
+  writeFileSync(
+    manifestPath,
+    "| 20261201120000_changed_step | `raw` | `normalized` | `git` | `0000000000000000000000000000000000000000000000000000000000000000` | RAW_MATCH | 1 / 0 / 1 |\n",
+  );
+
+  const findings = inspectMigrationManifest({ migrationRoot: root, manifestPath });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].severity, "error");
+  assert.equal(findings[0].code, "MIGRATION_CHECKSUM_UNRESOLVED");
+  assert.match(findings[0].message, /20261201120000_changed_step/);
+});
 
 test.afterEach(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
@@ -116,4 +145,15 @@ test("reports Git-tracked migration SQL missing from the working tree", () => {
     trackedMigrationFiles: ["20261101090000_deleted/migration.sql"],
   });
   assert.ok(codes(result).includes("TRACKED_MIGRATION_MISSING"));
+});
+
+test("requires LF endings for new migrations without normalizing protected history", () => {
+  const root = makeRoot();
+  addMigration(root, "20261202120000_new_lf_migration", "-- new\n");
+  addMigration(root, "20261202130000_new_crlf_migration", "-- new\r\n");
+  addMigration(root, "20261003142325_init", "-- protected legacy bytes\r\n");
+
+  const result = inspectMigrationLayout({ migrationRoot: root, trackedMigrationFiles: [] });
+  assert.ok(codes(result).includes("NEW_MIGRATION_NOT_LF"));
+  assert.equal(result.findings.filter((item) => item.code === "NEW_MIGRATION_NOT_LF").length, 1);
 });

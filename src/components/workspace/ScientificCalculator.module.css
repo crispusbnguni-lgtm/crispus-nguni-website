@@ -1,0 +1,52 @@
+.keypad {
+  --calculator-shift-label: #f6d675;
+  --calculator-alpha-label: #f3a8d5;
+  --calculator-mode-label: #9dd9ff;
+}
+
+.key {
+  color: var(--text, #f4f7fc);
+  border-color: color-mix(in srgb, var(--text, #f4f7fc) 17%, transparent);
+  background: color-mix(in srgb, var(--surface, #141e2d) 62%, transparent);
+}
+
+.key:hover {
+  background: color-mix(in srgb, var(--surface-hover, #31435b) 72%, transparent);
+}
+
+.keyShift { color: var(--calculator-shift-label); }
+.keyAlpha { color: var(--calculator-alpha-label); }
+.keyMode { color: var(--calculator-mode-label); }
+
+.keyGreen {
+  color: #ecfdf5;
+  border-color: rgb(110 231 183 / 42%);
+  background: rgb(16 185 129 / 26%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
+}
+
+.keyGreen:hover { background: rgb(16 185 129 / 36%); }
+
+:global(:root[data-theme="light"]) .keypad,
+:global(:root[data-theme="sepia"]) .keypad {
+  --calculator-shift-label: #754000;
+  --calculator-alpha-label: #9d174d;
+  --calculator-mode-label: #075985;
+}
+
+:global(:root[data-high-contrast="true"]) .key {
+  border-width: 2px;
+  border-color: var(--text, currentColor);
+  background: var(--surface-solid, #141e2d);
+}
+
+:global(:root[data-high-contrast="true"][data-theme="light"]) .keypad,
+:global(:root[data-high-contrast="true"][data-theme="sepia"]) .keypad {
+  --calculator-shift-label: #713f12;
+  --calculator-alpha-label: #831843;
+  --calculator-mode-label: #0c4a6e;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .key, .keyGreen { transition: none; }
+}

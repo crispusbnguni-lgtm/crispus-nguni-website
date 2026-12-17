@@ -6,6 +6,7 @@ import {
   getWebAuthnConfig,
   storeWebAuthnChallenge,
 } from "@/lib/webauthn";
+import { reportAuthOperationFailure } from "@/lib/auth-diagnostics";
 
 export const runtime = "nodejs";
 
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
-    console.error("Passkey login options error:", error);
+    reportAuthOperationFailure("PASSKEY_LOGIN_OPTIONS", error);
 
     return NextResponse.json(
       {

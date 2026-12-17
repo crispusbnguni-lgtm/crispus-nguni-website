@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { readPortfolioContentBody } from "@/lib/portfolio-content-request";
 
 function getTargetUserId(
   user: {
@@ -195,6 +197,8 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return originResponse;
     const user = await getCurrentUser();
 
     if (!user) {
@@ -207,7 +211,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const caption =
       typeof body.caption === "string"
@@ -361,6 +367,8 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return originResponse;
     const user = await getCurrentUser();
 
     if (!user) {
@@ -373,7 +381,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const postId =
       typeof body.postId === "string"
@@ -587,6 +597,8 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return originResponse;
     const user = await getCurrentUser();
 
     if (!user) {

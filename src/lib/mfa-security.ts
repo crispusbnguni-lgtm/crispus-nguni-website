@@ -13,6 +13,7 @@ import {
   consumePendingMfaChallenge,
   createPendingMfaChallenge,
   getPendingMfaChallenge,
+  updateEnrollmentFactorState,
   recordFailedMfaAttempt,
   type MfaPrimaryAuthMethod,
   type PendingMfaChallenge,
@@ -38,6 +39,38 @@ import {
 export const MFA_FRESH_AUTH_WINDOW_MS = 5 * 60 * 1000;
 export const MFA_ENROLLMENT_TTL_MS = 10 * 60 * 1000;
 const RECOVERY_HASH_OPTIONS = { type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 } as const;
+
+export class MfaRecentAuthenticationRequiredError extends Error {
+  constructor() {
+    super("Recent authentication is required for this security change.");
+    this.name = "MfaRecentAuthenticationRequiredError";
+  }
+}
+
+export class MfaRateLimitError extends Error {
+  readonly retryAfter: number;
+
+  constructor(retryAfter: number) {
+    super("Too many MFA attempts. Please try again later.");
+    this.name = "MfaRateLimitError";
+    this.retryAfter = retryAfter;
+  }
+}
+
+export class MfaServiceUnavailableError extends Error {
+  constructor() {
+    super("MFA security service is temporarily unavailable.");
+    this.name = "MfaServiceUnavailableError";
+  }
+}
+
+export class MfaInvalidFactorError extends Error {
+  constructor() {
+    super("A valid current MFA factor is required.");
+    this.name = "MfaInvalidFactorError";
+  }
+}
+
 
 export type MfaFactorMethod = "TOTP" | "RECOVERY_CODE";
 export type MfaChallengeCompletion = Readonly<{
@@ -67,7 +100,7 @@ type AuthenticatedContext = {
 function requireRecentAuthentication(lastReauthenticatedAt: Date | null, now: Date): void {
   const value = lastReauthenticatedAt?.getTime();
   if (!Number.isFinite(value) || value === undefined || value > now.getTime() || now.getTime() - value > MFA_FRESH_AUTH_WINDOW_MS) {
-    throw new Error("Recent authentication is required for this security change.");
+    throw new MfaRecentAuthenticationRequiredError();
   }
 }
 
@@ -83,8 +116,8 @@ async function requireAuthenticatedContext(): Promise<AuthenticatedContext> {
 
 async function requireRateLimit(request: Request, userId: string, action: "challenge-verify" | "enrollment" | "recovery") {
   const result = await checkMfaRateLimit({ request, userId, action });
-  if (result.unavailable) throw new Error("MFA security service is temporarily unavailable.");
-  if (result.limited) throw new Error("Too many MFA attempts. Please try again later.");
+  if (result.unavailable) throw new MfaServiceUnavailableError();
+  if (result.limited) throw new MfaRateLimitError(result.retryAfter);
 }
 
 function securityAudit(
@@ -127,9 +160,85 @@ async function factorStateVersion(userId: string, tx: Prisma.TransactionClient |
 type TotpCredentialRow = NonNullable<Awaited<ReturnType<typeof prisma.totpCredential.findUnique>>>;
 
 function isEnabled(
-  credential: TotpCredentialRow | null,
-): credential is TotpCredentialRow & { verifiedAt: Date } {
+  credential: Pick<TotpCredentialRow, "verifiedAt"> | null,
+): credential is Pick<TotpCredentialRow, "verifiedAt"> & { verifiedAt: Date } {
   return Boolean(credential?.verifiedAt && Number.isFinite(credential.verifiedAt.getTime()));
+}
+
+async function prepareRecoveryCodeSet() {
+  const codes = generateRecoveryCodes();
+  const generationId = randomUUID();
+  const hashes = await Promise.all(
+    codes.map((code) => argonHash(normalizeRecoveryCode(code)!, RECOVERY_HASH_OPTIONS)),
+  );
+  return { codes, generationId, hashes };
+}
+
+async function persistRecoveryCodeSet(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  hashes: string[],
+  generationIds: string[],
+  now: Date,
+  revokePrevious: boolean,
+): Promise<number> {
+  if (hashes.length !== generationIds.length) {
+    throw new Error("Recovery-code generation could not be completed.");
+  }
+  const previous = revokePrevious
+    ? await tx.recoveryCode.updateMany({
+        where: { userId, usedAt: null, revokedAt: null },
+        data: { revokedAt: now },
+      })
+    : { count: 0 };
+  await tx.recoveryCode.createMany({
+    data: hashes.map((codeHash, index) => ({
+      userId,
+      codeHash,
+      generationId: generationIds[index],
+    })),
+  });
+  return previous.count;
+}
+
+/** Returns only the authenticated account's factor state, never its secret material. */
+export async function getMfaSettingsStatus(userId: string): Promise<{
+  enabled: boolean;
+  setupPending: boolean;
+  setupExpiresAt: string | null;
+  recoveryCodesRemaining: number;
+}> {
+  if (typeof userId !== "string" || !userId.trim()) {
+    throw new Error("Authentication required.");
+  }
+  const credential = await prisma.totpCredential.findUnique({
+    where: { userId },
+    select: {
+      verifiedAt: true,
+      enrollmentExpiresAt: true,
+      pendingSecretCiphertext: true,
+    },
+  });
+  const now = new Date();
+  const enabled = isEnabled(credential);
+  const setupPending = Boolean(
+    credential?.enrollmentExpiresAt &&
+      credential.enrollmentExpiresAt > now &&
+      (!enabled || credential.pendingSecretCiphertext),
+  );
+  const recoveryCodesRemaining = enabled
+    ? await prisma.recoveryCode.count({
+        where: { userId, usedAt: null, revokedAt: null },
+      })
+    : 0;
+  return {
+    enabled,
+    setupPending,
+    setupExpiresAt: setupPending
+      ? credential?.enrollmentExpiresAt?.toISOString() ?? null
+      : null,
+    recoveryCodesRemaining,
+  };
 }
 
 /** Derive policy from the verified database role and enrolled credential. */
@@ -159,14 +268,13 @@ export async function createPendingMfaChallengeForVerifiedPrimary(input: {
     throw new Error("Authentication could not be completed.");
   }
 
-  // Super Admin MFA enrollment is optional at login.
-  // Primary authentication and account access checks remain mandatory.
-  if (user.role === "SUPER_ADMIN") {
-    return { required: false };
-  }
-
   const state = await factorStateVersion(user.id);
   const enabled = isEnabled(state.credential);
+  // Super Admin enrollment is optional, but an enrolled factor is honored.
+  // Primary authentication and account access checks remain mandatory.
+  if (user.role === "SUPER_ADMIN" && !enabled) {
+    return { required: false };
+  }
   const required = isMfaRequired(user.role, enabled);
   if (!required) return { required: false };
   if (!enabled) {
@@ -232,7 +340,7 @@ async function requireEnrollmentAuthorization(token: unknown): Promise<PendingMf
   return challenge;
 }
 
-export async function beginPreAuthTotpEnrollment(request: Request, token: unknown): Promise<{ qrCodeDataUrl: string; manualSetupKey: string; expiresAt: Date }> {
+export async function beginPreAuthTotpEnrollment(request: Request, token: unknown): Promise<{ qrCodeDataUrl: string; manualSetupKey: string; expiresAt: Date; authorization: { token: string; expiresAt: number } }> {
   const challenge = await requireEnrollmentAuthorization(token);
   await requireRateLimit(request, challenge.userId, "enrollment");
   const actor = await resolveMfaChallengeSecurityActor(challenge);
@@ -254,7 +362,21 @@ export async function beginPreAuthTotpEnrollment(request: Request, token: unknow
     }
     await writeSecurityAudit(actor, securityAudit("AUTH_MFA_ENROLLMENT_STARTED", challenge.userId, "SUCCEEDED", "ENROLLMENT_STARTED"), tx);
   });
-  return { qrCodeDataUrl, manualSetupKey: secret, expiresAt: setupExpiresAt };
+  const updatedState = await factorStateVersion(challenge.userId);
+  const challengeUpdated = await updateEnrollmentFactorState(
+    token,
+    challenge.factorStateVersion,
+    updatedState.version,
+  );
+  if (!challengeUpdated) {
+    throw new Error("Enrollment authorization is invalid or expired.");
+  }
+  return {
+    qrCodeDataUrl,
+    manualSetupKey: secret,
+    expiresAt: setupExpiresAt,
+    authorization: { token: token as string, expiresAt: challenge.expiresAt },
+  };
 }
 
 /** Confirms TOTP, consumes the pending authorization, then creates the verified session. */
@@ -265,6 +387,7 @@ export async function confirmPreAuthTotpEnrollment(request: Request, token: unkn
   const now = new Date();
   const enrollmentCodes = generateRecoveryCodes();
   const recoveryHashes = await Promise.all(enrollmentCodes.map((value) => argonHash(normalizeRecoveryCode(value)!, RECOVERY_HASH_OPTIONS)));
+  const recoveryGenerationIds = recoveryHashes.map(() => randomUUID());
   const updated = await prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({ where: { id: challenge.userId }, select: {
       id: true, role: true, accountStatus: true, accountSuspendedUntil: true, verificationStatus: true,
@@ -281,7 +404,7 @@ export async function confirmPreAuthTotpEnrollment(request: Request, token: unkn
       data: { verifiedAt: now, lastAcceptedStep: BigInt(step), enrollmentExpiresAt: null },
     });
     if (changed.count !== 1) throw new Error("Enrollment changed; start again.");
-    await tx.recoveryCode.createMany({ data: recoveryHashes.map((codeHash) => ({ userId: challenge.userId, codeHash, generationId: randomUUID() })) });
+    await persistRecoveryCodeSet(tx, challenge.userId, recoveryHashes, recoveryGenerationIds, now, false);
     await writeSecurityAudit(actor, securityAudit("AUTH_MFA_ENROLLMENT_COMPLETED", challenge.userId, "SUCCEEDED", "FACTOR_ENABLED", "TOTP"), tx);
     return { ok: true as const };
   });
@@ -319,9 +442,9 @@ export async function beginTotpEnrollment(request: Request, replacementProof?: u
     const existing = await tx.totpCredential.findUnique({ where: { userId: context.userId } });
     if (existing) {
       if (existing.verifiedAt) {
-        if (replacementProof === undefined) throw new Error("A current MFA factor is required to replace an authenticator.");
+        if (replacementProof === undefined) throw new MfaInvalidFactorError();
         const method = await verifyAndConsumeFactor(tx, context.userId, replacementProof, now, context.actor);
-        if (!method) throw new Error("A valid current MFA factor is required to replace an authenticator.");
+        if (!method) throw new MfaInvalidFactorError();
       }
       await tx.totpCredential.update({
         where: { id: existing.id, userId: context.userId },
@@ -337,10 +460,40 @@ export async function beginTotpEnrollment(request: Request, replacementProof?: u
   return { qrCodeDataUrl, expiresAt };
 }
 
-export async function confirmTotpEnrollment(request: Request, code: unknown): Promise<{ enabled: boolean; replaced?: boolean; reason?: "INVALID_CODE" | "EXPIRED" }> {
+export async function confirmTotpEnrollment(request: Request, code: unknown): Promise<{ enabled: boolean; replaced?: boolean; reason?: "INVALID_CODE" | "EXPIRED"; recoveryCodes?: string[] }> {
   const context = await requireAuthenticatedContext();
   await requireRateLimit(request, context.userId, "challenge-verify");
   const now = new Date();
+  const currentCredential = await prisma.totpCredential.findUnique({
+    where: { userId: context.userId },
+    select: {
+      verifiedAt: true,
+      enrollmentExpiresAt: true,
+      secretCiphertext: true,
+      pendingSecretCiphertext: true,
+    },
+  });
+  if (
+    !currentCredential?.enrollmentExpiresAt ||
+    currentCredential.enrollmentExpiresAt <= now
+  ) {
+    return { enabled: false, reason: "EXPIRED" };
+  }
+  const targetEnvelope = currentCredential.verifiedAt
+    ? currentCredential.pendingSecretCiphertext
+    : currentCredential.secretCiphertext;
+  if (!targetEnvelope) return { enabled: false, reason: "EXPIRED" };
+  const candidateSecret = decryptTotpSecret(targetEnvelope, readTotpEncryptionKeyring());
+  if ((await verifyTotpCode(candidateSecret, code, now.getTime())) === null) {
+    await writeSecurityAudit(
+      context.actor,
+      securityAudit("AUTH_MFA_ENROLLMENT_FAILED", context.userId, "FAILED", "INVALID_TOTP"),
+    );
+    return { enabled: false, reason: "INVALID_CODE" };
+  }
+  const initialRecoverySet = isEnabled(currentCredential)
+    ? null
+    : await prepareRecoveryCodeSet();
   const result = await prisma.$transaction(async (tx) => {
     const credential = await tx.totpCredential.findUnique({ where: { userId: context.userId } });
     if (!credential?.enrollmentExpiresAt || credential.enrollmentExpiresAt <= now) return { ok: false as const, reason: "EXPIRED" as const };
@@ -361,6 +514,33 @@ export async function confirmTotpEnrollment(request: Request, code: unknown): Pr
       },
     });
     if (update.count !== 1) throw new Error("Authenticator enrollment changed; start again.");
+    if (!replaced) {
+      if (!initialRecoverySet) {
+        throw new Error("MFA state changed; start authenticator setup again.");
+      }
+      const previousRecoveryCodes = await persistRecoveryCodeSet(
+        tx,
+        context.userId,
+        initialRecoverySet.hashes,
+        initialRecoverySet.hashes.map(() => initialRecoverySet.generationId),
+        now,
+        true,
+      );
+      await writeSecurityAudit(
+        context.actor,
+        securityAudit(
+          previousRecoveryCodes
+            ? "AUTH_RECOVERY_CODES_ROTATED"
+            : "AUTH_RECOVERY_CODES_GENERATED",
+          context.userId,
+          "SUCCEEDED",
+          previousRecoveryCodes
+            ? "RECOVERY_CODES_ROTATED"
+            : "RECOVERY_CODES_GENERATED",
+        ),
+        tx,
+      );
+    }
     const sessionUpdate = await tx.userSession.updateMany({
       where: { id: context.sessionId, userId: context.userId, revokedAt: null, expiresAt: { gt: now } },
       data: { mfaVerifiedAt: now, secondFactorMethod: "TOTP" },
@@ -379,7 +559,13 @@ export async function confirmTotpEnrollment(request: Request, code: unknown): Pr
     }
     return { enabled: false, reason: result.reason };
   }
-  return { enabled: true, replaced: result.replaced };
+  return {
+    enabled: true,
+    replaced: result.replaced,
+    ...(!result.replaced && initialRecoverySet
+      ? { recoveryCodes: initialRecoverySet.codes }
+      : {}),
+  };
 }
 
 type ConsumedFactor = { method: MfaFactorMethod; recoveryCodeId?: string };
@@ -592,23 +778,21 @@ export async function rotateRecoveryCodes(
 ): Promise<{ codes: string[]; generationId: string }> {
   const context = await requireAuthenticatedContext();
   await requireRateLimit(request, context.userId, "recovery");
-  const codes = generateRecoveryCodes();
-  const generationId = randomUUID();
-  const hashes = await Promise.all(
-    codes.map((code) => argonHash(normalizeRecoveryCode(code)!, RECOVERY_HASH_OPTIONS)),
-  );
+  const recoverySet = await prepareRecoveryCodeSet();
+  const { codes, generationId } = recoverySet;
   const now = new Date();
 
   await prisma.$transaction(async (tx) => {
     const method = await verifyAndConsumeFactor(tx, context.userId, verificationCode, now, context.actor);
-    if (!method) throw new Error("A valid current MFA factor is required.");
-    const previous = await tx.recoveryCode.updateMany({
-      where: { userId: context.userId, usedAt: null, revokedAt: null },
-      data: { revokedAt: now },
-    });
-    await tx.recoveryCode.createMany({
-      data: hashes.map((codeHash) => ({ userId: context.userId, codeHash, generationId })),
-    });
+    if (!method) throw new MfaInvalidFactorError();
+    const previousCount = await persistRecoveryCodeSet(
+      tx,
+      context.userId,
+      recoverySet.hashes,
+      recoverySet.hashes.map(() => generationId),
+      now,
+      true,
+    );
     const sessionUpdate = await tx.userSession.updateMany({
       where: { id: context.sessionId, userId: context.userId, revokedAt: null, expiresAt: { gt: now } },
       data: { mfaVerifiedAt: now, secondFactorMethod: method.method },
@@ -621,10 +805,10 @@ export async function rotateRecoveryCodes(
     await writeSecurityAudit(
       context.actor,
       securityAudit(
-        previous.count ? "AUTH_RECOVERY_CODES_ROTATED" : "AUTH_RECOVERY_CODES_GENERATED",
+        previousCount ? "AUTH_RECOVERY_CODES_ROTATED" : "AUTH_RECOVERY_CODES_GENERATED",
         context.userId,
         "SUCCEEDED",
-        previous.count ? "RECOVERY_CODES_ROTATED" : "RECOVERY_CODES_GENERATED",
+        previousCount ? "RECOVERY_CODES_ROTATED" : "RECOVERY_CODES_GENERATED",
         method.method,
       ),
       tx,
@@ -640,15 +824,12 @@ export async function disableTotp(
   verificationCode: unknown,
 ): Promise<{ disabled: true }> {
   const context = await requireAuthenticatedContext();
-  if (context.role === "SUPER_ADMIN") {
-    throw new Error("Super Admin MFA cannot be disabled through self-service.");
-  }
   await requireRateLimit(request, context.userId, "recovery");
   const now = new Date();
 
   await prisma.$transaction(async (tx) => {
     const method = await verifyAndConsumeFactor(tx, context.userId, verificationCode, now, context.actor);
-    if (!method) throw new Error("A valid current MFA factor is required.");
+    if (!method) throw new MfaInvalidFactorError();
     await tx.totpCredential.deleteMany({ where: { userId: context.userId } });
     await tx.recoveryCode.updateMany({
       where: { userId: context.userId, usedAt: null, revokedAt: null },

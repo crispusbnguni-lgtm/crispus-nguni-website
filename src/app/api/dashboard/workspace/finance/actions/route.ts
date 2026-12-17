@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiUser, requireSameOriginApiRequest } from "@/lib/authorization";
 import { createDebtPayment, createGoalMovement, createNextRecurringOccurrence } from "@/lib/personal-workspace-finance";
+import { BoundedRequestBodyError, readBoundedRequestJson } from "@/lib/bounded-request-body";
 
 export const dynamic = "force-dynamic";
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "no-store, max-age=0" } });
@@ -8,7 +9,7 @@ function isRecord(value: unknown): value is Record<string, unknown> { return typ
 export async function POST(request: Request) {
   const originFailure = requireSameOriginApiRequest(request); if (originFailure) return originFailure;
   const auth = await requireApiUser(); if (auth.response) return auth.response;
-  let input: unknown; try { const text = await request.text(); if (new TextEncoder().encode(text).byteLength > 8_000) return json({ success: false, message: "Request is too large." }, 413); input = JSON.parse(text); } catch { return json({ success: false, message: "Invalid request body." }, 400); }
+  let input: unknown; try { input = await readBoundedRequestJson(request, 8_000); } catch (error) { const tooLarge = error instanceof BoundedRequestBodyError && error.reason === "too-large"; return json({ success: false, message: tooLarge ? "Request is too large." : "Invalid request body." }, tooLarge ? 413 : 400); }
   if (!isRecord(input) || typeof input.action !== "string") return json({ success: false, message: "Invalid finance action." }, 400);
   try {
     if (input.action === "goalMovement" && Object.keys(input).every((key) => ["action", "goalId", "kind", "amount", "occurredOn", "label"].includes(key)) && typeof input.goalId === "string" && (input.kind === "CONTRIBUTION" || input.kind === "WITHDRAWAL") && typeof input.amount === "string" && typeof input.occurredOn === "string" && (input.label === undefined || typeof input.label === "string")) {

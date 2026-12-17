@@ -1,4 +1,5 @@
 import { safePortfolioExternalLink } from "@/lib/portfolio-public";
+import { PortfolioRichText } from "@/components/portfolio/PortfolioRichText";
 
 type Service = {
   id: string;
@@ -62,9 +63,7 @@ export function ServicesSection({
                 </h3>
 
                 {service.description && (
-                  <p className="mt-3 text-sm leading-7 text-white/45">
-                    {service.description}
-                  </p>
+                  <PortfolioRichText text={service.description} className="mt-3 text-sm leading-6 text-white/65" />
                 )}
 
                 {safePortfolioExternalLink(service.link) && (

@@ -474,3 +474,6 @@ export async function academicDashboard(ownerUserId: string, now = new Date()) {
   const upcoming = activities.filter((activity) => activity.status !== "CANCELLED" && activity.status !== "COMPLETED" && ((activity.dueAt && activity.dueAt >= now) || (activity.startsAt && activity.startsAt >= now) || (activity.dueOn && activity.dueOn >= academicDateToDatabase(dateKey(now))))).slice(0, 12);
   return { profile, currentYear, currentTerm, timezone: workspace?.timezone ?? "Africa/Nairobi", courses, upcoming, assignmentCount: activities.filter((item) => item.kind === "ASSIGNMENT").length, examCount: activities.filter((item) => item.kind === "EXAM").length, studySessionCount: activities.filter((item) => item.kind === "STUDY_SESSION").length };
 }
+
+/** Internal authenticated-workspace integration; callers must supply the session-derived user ID. */
+export { computeAcademicIntelligenceForOwner } from "@/lib/academic-intelligence-service";

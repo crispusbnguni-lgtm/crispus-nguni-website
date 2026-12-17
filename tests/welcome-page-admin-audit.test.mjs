@@ -95,6 +95,19 @@ registerHooks({
         shortCircuit: true,
       };
     }
+    if (specifier === "@/lib/background-governance") {
+      return {
+        url: dataModule(`
+          export async function lockBackgroundOptionWrites(transaction) {
+            if (transaction !== globalThis.__welcomeCmsCurrentTx) {
+              throw new Error("background lock must use the active transaction");
+            }
+            globalThis.__welcomeCmsEvents.push("background.lock");
+          }
+        `),
+        shortCircuit: true,
+      };
+    }
     if (specifier === "@/lib/authorization") {
       return {
         url: dataModule(`
@@ -286,6 +299,7 @@ test("all five CMS actions write the matching content-free audit in the mutation
     assert.equal(globalThis.__welcomeCmsAuthCalls, 1);
     assert.equal(globalThis.__welcomeCmsActorCalls, 1);
     assert.deepEqual(globalThis.__welcomeCmsEvents, [
+      "background.lock",
       "settings.find",
       "settings.upsert",
       "audit.create",
@@ -386,7 +400,7 @@ test("audit insertion failure rolls back the CMS mutation", async () => {
   assert.equal(response.status, 500);
   assert.deepEqual(globalThis.__welcomeCmsState.settings, original);
   assert.equal(globalThis.__welcomeCmsState.auditRecords.length, 0);
-  assert.deepEqual(globalThis.__welcomeCmsEvents, ["settings.find", "settings.upsert", "audit.create"]);
+  assert.deepEqual(globalThis.__welcomeCmsEvents, ["background.lock", "settings.find", "settings.upsert", "audit.create"]);
 });
 
 test("CMS mutation failure leaves no audit record", async () => {
@@ -431,7 +445,7 @@ test("unmatched restoration returns 404 without mutation or audit", async () => 
   reset({ settings: publishedSettings({ history: [] }) });
   const response = await PUT(request({ action: "restore", versionPublishedAt: "2020-01-01T00:00:00.000Z" }));
   assert.equal(response.status, 404);
-  assert.deepEqual(globalThis.__welcomeCmsEvents, ["settings.find"]);
+  assert.deepEqual(globalThis.__welcomeCmsEvents, ["background.lock", "settings.find"]);
   assert.equal(globalThis.__welcomeCmsState.auditRecords.length, 0);
 });
 

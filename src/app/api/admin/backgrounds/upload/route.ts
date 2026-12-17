@@ -7,6 +7,7 @@ import { hasAllowedBackgroundMediaSignature } from "@/lib/background-media";
 import { lockBackgroundOptionWrites } from "@/lib/background-governance";
 import { prisma } from "@/lib/prisma";
 import { reportOperationalFailure } from "@/lib/observability";
+import { reconcileUnknownMetadataCommit } from "../../../../../lib/par05a/media-persistence-services.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +23,8 @@ export async function POST(request: Request) {
   if (authorization.response) return authorization.response;
 
   let uploadedPath: string | null = null;
+  let uploadedPublicUrl: string | null = null;
+  let metadataTransactionStarted = false;
   try {
     const formData = await request.formData();
     const file = formData.get("file");
@@ -54,7 +57,9 @@ export async function POST(request: Request) {
     }
 
     const { data: publicUrl } = supabaseAdmin.storage.from("portfolio-backgrounds").getPublicUrl(uploadedPath);
+    uploadedPublicUrl = publicUrl.publicUrl;
     const actor = await resolveAdminAuditActor();
+    metadataTransactionStarted = true;
     const background = await prisma.$transaction(async (tx) => {
       await lockBackgroundOptionWrites(tx);
       if (isDefault) await tx.backgroundOption.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
@@ -66,6 +71,17 @@ export async function POST(request: Request) {
     uploadedPath = null;
     return json({ success: true, url: publicUrl.publicUrl, background }, 201);
   } catch (cause) {
+    if (uploadedPath && metadataTransactionStarted && uploadedPublicUrl) {
+      const reconciliation = await reconcileUnknownMetadataCommit(() => prisma.backgroundOption.findFirst({ where: { value: uploadedPublicUrl! } }));
+      if (reconciliation.outcome === "COMMITTED") {
+        uploadedPath = null;
+        return json({ success: true, url: uploadedPublicUrl, background: reconciliation.record }, 201);
+      }
+      // Preserve the Storage object. A single absent read cannot rule out a late transaction commit.
+      uploadedPath = null;
+      reportOperationalFailure("ADMIN_STORAGE_OPERATION_FAILED", { cause });
+      return json({ success: false, code: "BACKGROUND_UPLOAD_OUTCOME_UNKNOWN", message: "The upload outcome is being reconciled. Refresh the Background Library before trying again." }, 503);
+    }
     if (uploadedPath) {
       try {
         const { error } = await supabaseAdmin.storage.from("portfolio-backgrounds").remove([uploadedPath]);

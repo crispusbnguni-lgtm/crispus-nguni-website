@@ -1,18 +1,21 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser, requireSameOriginApiRequest } from "@/lib/authorization";
+import { BoundedRequestBodyError, readBoundedRequestJson } from "@/lib/bounded-request-body";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string }> };
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "no-store, max-age=0" } });
 function record(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype; }
 async function workspaceFor(userId: string) { return prisma.personalWorkspace.upsert({ where: { userId }, create: { userId }, update: {}, select: { id: true } }); }
+async function body(request: Request) { return readBoundedRequestJson(request, 8_000); }
+function bodyError(error: unknown) { return error instanceof BoundedRequestBodyError && error.reason === "too-large" ? json({ success: false, message: "Request is too large." }, 413) : json({ success: false, message: "Invalid request body." }, 400); }
 
 export async function POST(request: Request, context: Context) {
   const originFailure = requireSameOriginApiRequest(request); if (originFailure) return originFailure;
   const auth = await requireApiUser(); if (auth.response) return auth.response;
   const { id } = await context.params;
-  let input: unknown; try { input = await request.json(); } catch { return json({ success: false, message: "Invalid request body." }, 400); }
+  let input: unknown; try { input = await body(request); } catch (error) { return bodyError(error); }
   if (!record(input) || Object.keys(input).length !== 1 || typeof input.assetId !== "string" || input.assetId.length > 128) return json({ success: false, message: "Private media asset was not found." }, 404);
   try {
     const workspace = await workspaceFor(auth.user.id);
@@ -32,7 +35,7 @@ export async function DELETE(request: Request, context: Context) {
   const originFailure = requireSameOriginApiRequest(request); if (originFailure) return originFailure;
   const auth = await requireApiUser(); if (auth.response) return auth.response;
   const { id } = await context.params;
-  let input: unknown; try { input = await request.json(); } catch { return json({ success: false, message: "Invalid request body." }, 400); }
+  let input: unknown; try { input = await body(request); } catch (error) { return bodyError(error); }
   if (!record(input) || Object.keys(input).length !== 1 || typeof input.assetId !== "string") return json({ success: false, message: "Attachment was not found." }, 404);
   try {
     const workspace = await workspaceFor(auth.user.id);

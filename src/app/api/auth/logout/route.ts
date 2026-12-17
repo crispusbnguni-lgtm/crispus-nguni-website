@@ -1,6 +1,7 @@
 
 import { NextResponse } from "next/server";
 import { logout } from "@/lib/auth";
+import { reportAuthOperationFailure } from "@/lib/auth-diagnostics";
 
 export async function POST() {
   try {
@@ -19,7 +20,7 @@ export async function POST() {
       },
     );
   } catch (error) {
-    console.error("Logout error:", error);
+    reportAuthOperationFailure("LOGOUT", error);
 
     return NextResponse.json(
       {

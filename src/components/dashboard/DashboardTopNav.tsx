@@ -3,31 +3,37 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
-
-const navigationItems = [
-  { label: "Overview", href: "/dashboard", number: "01" },
-  { label: "My Workspace", href: "/dashboard/workspace", number: "02" },
-  { label: "Portfolio", href: "/dashboard/portfolio", number: "03" },
-  { label: "Leads", href: "/dashboard/leads", number: "04" },
-  {
-    label: "Consultations",
-    href: "/dashboard/consultations",
-    number: "05",
-  },
-];
+import { useEffect, useRef, useState } from "react";
+import { DASHBOARD_NAVIGATION, isDashboardNavigationItemActive } from "@/lib/product/navigation-registry";
+import { LiquidLensSurface } from "@/components/ui/LiquidLensSurface";
 
 export function DashboardTopNav() {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const firstLink = document.querySelector<HTMLAnchorElement>(
+      "#dashboard-mobile-navigation a[href]",
+    );
+    firstLink?.focus();
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      menuButtonRef.current?.focus();
+    }
+
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
 
   return (
-    <nav
-      aria-label="Workspace navigation"
-      className="liquid-glass sticky top-0 z-50 rounded-none border-x-0 border-t-0 !border-b !border-white/10"
-    >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex min-h-[76px] items-center justify-between gap-4">
+    <nav aria-label="Workspace navigation" className="sticky top-0 z-50 border-b border-white/10">
+      <LiquidLensSurface aria-hidden="true" radius={0} intensity="medium" className="pointer-events-none inset-0 z-0" style={{ position: "absolute", inset: 0, height: "100%", borderInline: 0, borderTop: 0, borderBottomColor: "rgba(255,255,255,.12)" }}><span /></LiquidLensSurface>
+      <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="flex min-h-[68px] items-center justify-between gap-3">
           {/* Brand */}
           <Link
             href="/dashboard"
@@ -53,14 +59,9 @@ export function DashboardTopNav() {
           </Link>
 
           {/* Desktop navigation */}
-          <div className="hidden items-center gap-1.5 md:flex">
-            {navigationItems.map((item) => {
-              const isActive =
-                item.href === "/dashboard"
-                  ? pathname === "/dashboard"
-                  : pathname === item.href ||
-                    pathname.startsWith(`${item.href}/`);
-
+          <div className="hidden min-w-0 items-center gap-1 lg:flex">
+            {DASHBOARD_NAVIGATION.map((item) => {
+              const isActive = isDashboardNavigationItemActive(item.href, pathname);
               return (
                 <Link
                   key={item.href}
@@ -98,6 +99,7 @@ export function DashboardTopNav() {
 
           {/* Mobile menu toggle */}
           <button
+            ref={menuButtonRef}
             type="button"
             aria-label={
               menuOpen ? "Close navigation menu" : "Open navigation menu"
@@ -105,7 +107,7 @@ export function DashboardTopNav() {
             aria-expanded={menuOpen}
             aria-controls="dashboard-mobile-navigation"
             onClick={() => setMenuOpen((open) => !open)}
-            className="group relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-white/[0.06] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl transition duration-300 hover:border-[#D9A441]/50 hover:bg-white/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9A441] md:hidden"
+            className="group relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-white/[0.06] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl transition duration-300 hover:border-[#D9A441]/50 hover:bg-white/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9A441] lg:hidden"
           >
             <span className="absolute inset-0 bg-gradient-to-br from-white/[0.08] to-transparent" />
 
@@ -140,14 +142,14 @@ export function DashboardTopNav() {
         <div
           id="dashboard-mobile-navigation"
           aria-hidden={!menuOpen}
-          className={`grid transition-[grid-template-rows,opacity,padding] duration-300 ease-out md:hidden ${
+          className={`grid transition-[grid-template-rows,opacity,padding] duration-300 ease-out lg:hidden ${
             menuOpen
               ? "grid-rows-[1fr] pb-4 opacity-100"
               : "pointer-events-none grid-rows-[0fr] pb-0 opacity-0"
           }`}
         >
           <div className="overflow-hidden">
-            <div className="liquid-glass overflow-hidden rounded-3xl border border-white/10 bg-[#080B14]/90 p-2 shadow-[0_24px_70px_rgba(0,0,0,0.35)] backdrop-blur-2xl">
+            <LiquidLensSurface intensity="strong" radius={24} className="overflow-hidden border border-white/10 bg-[#080B14]/75 p-2 shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
               <div className="px-3 pb-2 pt-3">
                 <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/40">
                   Workspace navigation
@@ -155,13 +157,8 @@ export function DashboardTopNav() {
               </div>
 
               <div className="flex flex-col gap-1">
-                {navigationItems.map((item, index) => {
-                  const isActive =
-                    item.href === "/dashboard"
-                      ? pathname === "/dashboard"
-                      : pathname === item.href ||
-                        pathname.startsWith(`${item.href}/`);
-
+                {DASHBOARD_NAVIGATION.map((item, index) => {
+                  const isActive = isDashboardNavigationItemActive(item.href, pathname);
                   return (
                     <Link
                       key={item.href}
@@ -226,7 +223,7 @@ export function DashboardTopNav() {
                   Your workspace. Your work. One place.
                 </p>
               </div>
-            </div>
+            </LiquidLensSurface>
           </div>
         </div>
       </div>

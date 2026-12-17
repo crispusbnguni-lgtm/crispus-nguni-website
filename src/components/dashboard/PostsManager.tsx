@@ -137,22 +137,21 @@ export function PostsManager() {
       return;
     }
 
-    const validFiles = files.filter(
-      (file) =>
-        file.type.startsWith("image/") ||
-        file.type.startsWith("video/")
-    );
-
-    const invalidCount =
-      files.length - validFiles.length;
-
-    if (invalidCount > 0) {
-      setMessage(
-        "Only image and video files can be added to posts."
-      );
-    } else {
-      setMessage("");
-    }
+    const allowedTypes = new Set([
+      "image/jpeg", "image/png", "image/webp", "image/gif",
+      "video/mp4", "video/webm", "video/quicktime",
+    ]);
+    const supportedFiles = files.filter((file) => allowedTypes.has(file.type));
+    const invalidCount = files.length - supportedFiles.length;
+    const tooLarge = supportedFiles.filter((file) => file.size > (file.type.startsWith("video/") ? 100 : 10) * 1024 * 1024);
+    const validFiles = supportedFiles.filter((file) => !tooLarge.includes(file));
+    const exceedsFreeStorage = validFiles.some((file) => file.type.startsWith("video/") && file.size > 50 * 1024 * 1024);
+    const notices = [
+      invalidCount ? `${invalidCount} unsupported file${invalidCount === 1 ? " was" : "s were"} skipped. Choose JPG, PNG, WebP, GIF, MP4, WebM or MOV.` : "",
+      tooLarge.length ? `${tooLarge.length} file${tooLarge.length === 1 ? " exceeds" : "s exceed"} the application upload limit (10 MB per image, 100 MB per video) and ${tooLarge.length === 1 ? "was" : "were"} skipped.` : "",
+      exceedsFreeStorage ? "This Supabase Free project accepts files up to 50 MB. Videos between 50 and 100 MB remain within the application limit but may be rejected by Storage." : "",
+    ].filter(Boolean);
+    setMessage(notices.join(" "));
 
     const remainingSlots =
       20 - selectedFiles.length;
@@ -476,7 +475,7 @@ export function PostsManager() {
       )}
 
       {message && (
-        <div className="mt-6 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/65">
+        <div role="status" aria-live="polite" className="mt-6 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/65">
           {message}
         </div>
       )}
@@ -574,9 +573,13 @@ export function PostsManager() {
               Up to 20 files per post
             </span>
 
+            <span className="mt-1 block max-w-lg text-xs leading-5 text-white/30">
+              Images up to 10 MB; videos up to 100 MB. Supabase Free allows 50 MB per file, so larger videos may be rejected by Storage.
+            </span>
+
             <input
               type="file"
-              accept="image/*,video/*"
+              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
               multiple
               onChange={handleFileSelection}
               className="hidden"

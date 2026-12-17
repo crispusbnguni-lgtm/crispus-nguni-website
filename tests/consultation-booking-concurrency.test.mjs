@@ -199,6 +199,14 @@ registerHooks({
                 return acquireLock(key);
               },
 
+              async $executeRaw(strings, ...values) {
+                const current = state();
+                current.lockCalls += 1;
+
+                const key = String(values[0]);
+                return acquireLock(key);
+              },
+
               consultationType: {
                 async findFirst() {
                   if (!state().typeActive) {
@@ -276,11 +284,11 @@ registerHooks({
 
               const tx = createTransactionClient();
 
-              const originalQueryRaw = tx.$queryRaw;
+              const originalExecuteRaw = tx.$executeRaw;
 
-              tx.$queryRaw = async (strings, ...values) => {
-                releaseLock = await originalQueryRaw(strings, ...values);
-                return [];
+              tx.$executeRaw = async (strings, ...values) => {
+                releaseLock = await originalExecuteRaw(strings, ...values);
+                return 1;
               };
 
               try {

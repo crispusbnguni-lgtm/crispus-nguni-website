@@ -10,6 +10,9 @@ import {
   safePortfolioImageUrl,
   safePortfolioPhoneHref,
 } from "@/lib/portfolio-public";
+import { PORTFOLIO_TEMPLATES } from "@/lib/product/portfolio-templates";
+import { safeSocialProfileUrl } from "@/lib/product/social-profiles";
+import { BoundedRequestBodyError, readBoundedRequestJson } from "@/lib/bounded-request-body";
 
 export const dynamic = "force-dynamic";
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
@@ -130,7 +133,16 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body: unknown = await request.json();
+    let body: unknown;
+    try {
+      body = await readBoundedRequestJson(request, 64_000);
+    } catch (error) {
+      const tooLarge = error instanceof BoundedRequestBodyError && error.reason === "too-large";
+      return noStoreJson(
+        { success: false, message: tooLarge ? "Portfolio request is too large." : "Invalid portfolio details." },
+        { status: tooLarge ? 413 : 400, headers: NO_STORE_HEADERS },
+      );
+    }
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return noStoreJson(
         { success: false, message: "Invalid portfolio details." },
@@ -176,7 +188,9 @@ export async function PUT(request: Request) {
     }
 
     // Validate design choices before saving them.
-    const allowedTemplates = ["professional"];
+    const allowedTemplates = new Set<string>(
+      PORTFOLIO_TEMPLATES.map(({ id }) => id)
+    );
     const allowedThemes = ["dark", "light", "sepia"];
 
     const requestedTemplate = String(
@@ -187,7 +201,7 @@ export async function PUT(request: Request) {
       input.theme ?? "dark"
     ).trim();
 
-    if (!allowedTemplates.includes(requestedTemplate)) {
+    if (!allowedTemplates.has(requestedTemplate)) {
       return noStoreJson(
         {
           success: false,
@@ -219,8 +233,11 @@ export async function PUT(request: Request) {
     const websiteBackground = websiteBackgroundResult?.value ?? null;
 
     const profileImageUrl = profileImage ? safePortfolioImageUrl(profileImage) : null;
-    const externalUrls = [website, linkedin, instagram, facebook, youtube, tiktok, whatsapp];
+    const externalUrls = [website, whatsapp];
     const invalidUrl = externalUrls.some((value) => value && !safePortfolioExternalLink(value));
+    const socialValues = { linkedin, instagram, facebook, youtube, tiktok } as const;
+    const safeSocialValues = Object.fromEntries(Object.entries(socialValues).map(([platform, value]) => [platform, value ? safeSocialProfileUrl(platform as keyof typeof socialValues, value) : null])) as Record<keyof typeof socialValues, string | null>;
+    const invalidSocialUrl = Object.entries(socialValues).some(([platform, value]) => value && !safeSocialProfileUrl(platform as keyof typeof socialValues, value));
     const invalidPhone = phone && !safePortfolioPhoneHref(phone);
 
     if (
@@ -228,6 +245,7 @@ export async function PUT(request: Request) {
       (websiteBackgroundInput && !websiteBackgroundResult) ||
       (profileImage && !profileImageUrl) ||
       invalidUrl ||
+      invalidSocialUrl ||
       invalidPhone
     ) {
       return noStoreJson(
@@ -266,11 +284,11 @@ export async function PUT(request: Request) {
       phone: phone || null,
       website: website || null,
       profileImage: profileImageUrl,
-      linkedin: linkedin || null,
-      instagram: instagram || null,
-      facebook: facebook || null,
-      youtube: youtube || null,
-      tiktok: tiktok || null,
+      linkedin: safeSocialValues.linkedin,
+      instagram: safeSocialValues.instagram,
+      facebook: safeSocialValues.facebook,
+      youtube: safeSocialValues.youtube,
+      tiktok: safeSocialValues.tiktok,
       whatsapp: whatsapp || null,
 
       template: requestedTemplate,

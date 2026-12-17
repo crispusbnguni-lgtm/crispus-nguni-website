@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { readPortfolioContentBody } from "@/lib/portfolio-content-request";
+import { withPortfolioContentOrder } from "@/lib/portfolio-content-order";
 
 function getAdminUserId(request: Request) {
   const url = new URL(request.url);
   return url.searchParams.get("adminUserId")?.trim() || "";
 }
 
-async function getTargetPortfolio(request: Request) {
+async function getTargetPortfolio(request: Request, mutation = false) {
+  if (mutation) {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return { user: null, portfolio: null, error: originResponse };
+  }
   const user = await getCurrentUser();
 
   if (!user) {
@@ -118,7 +125,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -133,7 +140,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const title = String(body.title ?? "").trim();
     const description = String(body.description ?? "").trim();
@@ -153,28 +162,30 @@ export async function POST(request: Request) {
       );
     }
 
-    const lastProject = await prisma.project.findFirst({
-      where: {
-        portfolioId: portfolio.id,
+    const project = await withPortfolioContentOrder(
+      portfolio.id,
+      "project",
+      async (tx) => {
+        const lastProject = await tx.project.findFirst({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "desc" },
+          select: { sortOrder: true },
+        });
+        return tx.project.create({
+          data: {
+            portfolioId: portfolio.id,
+            title,
+            description,
+            image: image || null,
+            link: link || null,
+            category: category || null,
+            technologies: technologies || null,
+            featured,
+            sortOrder: (lastProject?.sortOrder ?? -1) + 1,
+          },
+        });
       },
-      orderBy: {
-        sortOrder: "desc",
-      },
-    });
-
-    const project = await prisma.project.create({
-      data: {
-        portfolioId: portfolio.id,
-        title,
-        description,
-        image: image || null,
-        link: link || null,
-        category: category || null,
-        technologies: technologies || null,
-        featured,
-        sortOrder: (lastProject?.sortOrder ?? -1) + 1,
-      },
-    });
+    );
 
     return NextResponse.json(
       {
@@ -199,7 +210,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -214,7 +225,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const title = String(body.title ?? "").trim();
@@ -297,7 +310,7 @@ export async function PUT(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -312,7 +325,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const direction = String(body.direction ?? "").trim();
@@ -337,14 +352,43 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const currentProject = await prisma.project.findFirst({
-      where: {
-        id,
-        portfolioId: portfolio.id,
-      },
-    });
+    const result = await withPortfolioContentOrder(
+      portfolio.id,
+      "project",
+      async (tx) => {
+        const currentProject = await tx.project.findFirst({
+          where: { id, portfolioId: portfolio.id },
+        });
+        if (!currentProject) return { kind: "not-found" as const };
 
-    if (!currentProject) {
+        const neighboringProject = await tx.project.findFirst({
+          where: {
+            portfolioId: portfolio.id,
+            ...(direction === "up"
+              ? { sortOrder: { lt: currentProject.sortOrder } }
+              : { sortOrder: { gt: currentProject.sortOrder } }),
+          },
+          orderBy: { sortOrder: direction === "up" ? "desc" : "asc" },
+        });
+        if (!neighboringProject) return { kind: "edge" as const };
+
+        await tx.project.update({
+          where: { id: currentProject.id },
+          data: { sortOrder: neighboringProject.sortOrder },
+        });
+        await tx.project.update({
+          where: { id: neighboringProject.id },
+          data: { sortOrder: currentProject.sortOrder },
+        });
+        const projects = await tx.project.findMany({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "asc" },
+        });
+        return { kind: "updated" as const, projects };
+      },
+    );
+
+    if (result.kind === "not-found") {
       return NextResponse.json(
         {
           success: false,
@@ -354,27 +398,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const neighboringProject = await prisma.project.findFirst({
-      where: {
-        portfolioId: portfolio.id,
-        ...(direction === "up"
-          ? {
-              sortOrder: {
-                lt: currentProject.sortOrder,
-              },
-            }
-          : {
-              sortOrder: {
-                gt: currentProject.sortOrder,
-              },
-            }),
-      },
-      orderBy: {
-        sortOrder: direction === "up" ? "desc" : "asc",
-      },
-    });
-
-    if (!neighboringProject) {
+    if (result.kind === "edge") {
       return NextResponse.json({
         success: true,
         message:
@@ -384,38 +408,10 @@ export async function PATCH(request: Request) {
       });
     }
 
-    await prisma.$transaction([
-      prisma.project.update({
-        where: {
-          id: currentProject.id,
-        },
-        data: {
-          sortOrder: neighboringProject.sortOrder,
-        },
-      }),
-      prisma.project.update({
-        where: {
-          id: neighboringProject.id,
-        },
-        data: {
-          sortOrder: currentProject.sortOrder,
-        },
-      }),
-    ]);
-
-    const projects = await prisma.project.findMany({
-      where: {
-        portfolioId: portfolio.id,
-      },
-      orderBy: {
-        sortOrder: "asc",
-      },
-    });
-
     return NextResponse.json({
       success: true,
       message: "Project order updated successfully.",
-      projects,
+      projects: result.projects,
     });
   } catch (error) {
     console.error("Projects PATCH error:", error);
@@ -432,7 +428,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -447,7 +443,9 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
     const id = String(body.id ?? "").trim();
 
     if (!id) {

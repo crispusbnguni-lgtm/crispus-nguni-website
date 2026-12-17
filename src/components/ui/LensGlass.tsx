@@ -4,6 +4,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Glass, type GlassOptics } from "@samasante/liquid-glass";
 import { useReader } from "@/components/ui/ReaderProvider";
+import { usePersonalAppearanceScope } from "@/components/appearance/PersonalAppearanceProvider";
+import { CrispusGlassSurface } from "@/components/ui/CrispusGlassSurface";
 import type { WelcomePageGlassSettings } from "@/lib/welcome-page";
 
 type LensGlassProps = {
@@ -13,6 +15,12 @@ type LensGlassProps = {
   radius?: number | string;
   optics?: Partial<GlassOptics>;
   glassConfig?: WelcomePageGlassSettings;
+  /** Optional visual copy to refract behind the crisp child content. */
+  refract?: ReactNode;
+  /** Solid color sampled beyond a copied refraction surface. */
+  behind?: string;
+  /** Opt in to the shared v2 adapter when this surface is inside an appearance scope. */
+  useResolvedAppearance?: boolean;
 };
 
 export const LENS_OPTICS: GlassOptics = {
@@ -50,21 +58,26 @@ export function LensGlass({
   children,
   className = "",
   style,
-  radius = 24,
+  radius,
   optics,
   glassConfig,
+  refract,
+  behind,
+  useResolvedAppearance = false,
 }: LensGlassProps) {
   const { preferences, globalDefaultsConfigured, overriddenPreferenceKeys } = useReader();
+  const appearanceScope = usePersonalAppearanceScope();
   const hasReaderSetting = (key: keyof typeof preferences) =>
     globalDefaultsConfigured || overriddenPreferenceKeys.includes(key);
 
   // Preserve the legacy Welcome Page per-page glass values until global Display
   // Studio defaults exist; explicit reader overrides always take precedence.
-  const strengthLevel = clamp(hasReaderSetting("glassLevel") ? preferences.glassLevel : glassConfig?.strength ?? preferences.glassLevel);
-  const frostLevel = clamp(hasReaderSetting("frostLevel") ? preferences.frostLevel : glassConfig?.frost ?? preferences.frostLevel);
-  const transparencyLevel = clamp(hasReaderSetting("transparency") ? preferences.transparency : glassConfig?.transparency ?? preferences.transparency);
-  const reflectionLevel = clamp(hasReaderSetting("reflectionLevel") ? preferences.reflectionLevel : glassConfig?.reflection ?? preferences.reflectionLevel);
-  const depthLevel = clamp(hasReaderSetting("glassDepth") ? preferences.glassDepth : glassConfig?.depth ?? preferences.glassDepth);
+  const strengthLevel = clamp(appearanceScope?.glass.glass ?? (hasReaderSetting("glassLevel") ? preferences.glassLevel : glassConfig?.strength ?? preferences.glassLevel));
+  const frostLevel = clamp(appearanceScope?.glass.frost ?? (hasReaderSetting("frostLevel") ? preferences.frostLevel : glassConfig?.frost ?? preferences.frostLevel));
+  const transparencyLevel = clamp(appearanceScope?.glass.transparency ?? (hasReaderSetting("transparency") ? preferences.transparency : glassConfig?.transparency ?? preferences.transparency));
+  const reflectionLevel = clamp(appearanceScope?.glass.reflection ?? (hasReaderSetting("reflectionLevel") ? preferences.reflectionLevel : glassConfig?.reflection ?? preferences.reflectionLevel));
+  const depthLevel = clamp(appearanceScope?.glass.depth ?? (hasReaderSetting("glassDepth") ? preferences.glassDepth : glassConfig?.depth ?? preferences.glassDepth));
+  const effectiveRadius = appearanceScope?.radius ?? radius ?? 24;
 
   const dynamicOptics: Partial<GlassOptics> = {
     ...LENS_OPTICS,
@@ -92,7 +105,8 @@ export function LensGlass({
     ...optics,
   };
 
-  const effectiveTransparency = preferences.reduceTransparency
+  const reduceTransparency = appearanceScope?.reduceTransparency ?? preferences.reduceTransparency;
+  const effectiveTransparency = reduceTransparency
     ? Math.min(transparencyLevel, 0.35)
     : transparencyLevel;
 
@@ -104,19 +118,34 @@ export function LensGlass({
   const surfaceStyle: CSSProperties = {
     position: "relative",
     overflow: "hidden",
-    borderRadius: radius,
-    background: `rgba(255,255,255,${tintOpacity})`,
+    borderRadius: effectiveRadius,
+    background: reduceTransparency ? "var(--surface, var(--surface-solid))" : `color-mix(in srgb, var(--surface, white) ${Math.round(tintOpacity * 100)}%, transparent)`,
     border: `1px solid rgba(255,255,255,${edgeOpacity})`,
     boxShadow: `inset 0 1px 0 rgba(255,255,255,${highlightOpacity}), 0 12px 36px rgba(0,0,0,${shadowOpacity})`,
     ...style,
   };
+
+  if (
+    useResolvedAppearance &&
+    appearanceScope?.resolvedAppearance.compatibility.mode === "version2" &&
+    glassConfig?.enabled !== false &&
+    !refract &&
+    !behind &&
+    !optics
+  ) {
+    const configuration = appearanceScope.resolvedAppearance;
+    const resolved = radius === undefined
+      ? configuration
+      : { ...configuration, geometry: { ...configuration.geometry, radiusPx: typeof radius === "number" ? radius : Number.parseFloat(radius) || configuration.geometry.radiusPx } };
+    return <CrispusGlassSurface appearance={resolved} className={className} style={surfaceStyle}>{children}</CrispusGlassSurface>;
+  }
 
   const readerGlassOverride = globalDefaultsConfigured ||
     overriddenPreferenceKeys.some((key) => [
       "glassLevel", "frostLevel", "transparency", "reflectionLevel", "glassDepth",
     ].includes(key));
 
-  if (glassConfig?.enabled === false && !readerGlassOverride) {
+  if (reduceTransparency || (glassConfig?.enabled === false && !readerGlassOverride)) {
     return (
       <div className={className} style={surfaceStyle}>
         {children}
@@ -128,7 +157,9 @@ export function LensGlass({
     <Glass
       className={className}
       optics={dynamicOptics}
-      radius={typeof radius === "number" ? radius : undefined}
+      refract={refract}
+      behind={behind}
+      radius={typeof effectiveRadius === "number" ? effectiveRadius : undefined}
       style={surfaceStyle}
     >
       {children}

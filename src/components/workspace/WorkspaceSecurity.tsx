@@ -7,6 +7,7 @@ import { analyzePasswordCandidate, findPwnedPasswordCount, generateSecurePasswor
 import { LiquidLensSurface } from "@/components/ui/LiquidLensSurface";
 import { WorkspaceSectionNav } from "@/components/workspace/WorkspaceSectionNav";
 import { SecurityVault } from "@/components/workspace/SecurityVault";
+import { MfaSettingsCard, type MfaSettingsStatus } from "@/components/workspace/MfaSettingsCard";
 
 const hygieneItems = [
   "Use a different password for every important account.",
@@ -16,7 +17,7 @@ const hygieneItems = [
   "Review recovery methods and sign out sessions you no longer recognise.",
 ];
 
-export function WorkspaceSecurity() {
+export function WorkspaceSecurity({ role, mfaStatus }: { role: "USER" | "SUPER_ADMIN"; mfaStatus: MfaSettingsStatus | null }) {
   const [candidate, setCandidate] = useState("");
   const [visible, setVisible] = useState(false);
   const [checked, setChecked] = useState<string[]>([]);
@@ -66,6 +67,7 @@ export function WorkspaceSecurity() {
   return <main className="mx-auto grid w-full max-w-7xl gap-6 px-4 pb-20 pt-7 text-white sm:px-6 lg:px-8">
     <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[.2em] text-[#D9A441]">Personal Intelligence Workspace · Private by design</p><h1 className="mt-2 text-3xl font-semibold sm:text-4xl">Security analyser</h1><p className="mt-2 max-w-2xl text-sm text-white/60">A local password-strength heuristic and practical account-security checklist.</p></div><div className="rounded-full border border-emerald-200/15 bg-emerald-200/[.06] px-3 py-2 text-xs text-emerald-100"><ShieldCheck className="mr-2 inline" size={15}/>Local-only analysis</div></header>
     <WorkspaceSectionNav active="security" />
+    <MfaSettingsCard role={role} initialStatus={mfaStatus} />
     <div className="grid gap-5 lg:grid-cols-[1.15fr_.85fr]">
       <LiquidLensSurface radius={26} className="p-5 sm:p-7">
         <div className="flex items-start justify-between gap-4"><div><p className="text-xs uppercase tracking-[.16em] text-[#F2CF86]">Password strength</p><h2 className="mt-2 text-xl font-semibold">Check a new candidate</h2></div><span className="rounded-full border border-white/10 px-3 py-1 text-xs text-white/55">{analysis.rating}</span></div>
@@ -101,7 +103,7 @@ export function WorkspaceSecurity() {
         <p className="mt-2 text-sm leading-6 text-white/55">These links open existing account controls. Their status is not inferred or scored on this page.</p>
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <Link href="/dashboard/security/sessions" className="flex min-h-14 items-center gap-3 rounded-2xl border border-white/10 bg-white/[.03] p-4 text-sm text-white/80 hover:bg-white/[.08]"><Smartphone size={18} className="text-[#F2CF86]"/>Review sessions &amp; passkeys</Link>
-          <Link href="/mfa/enroll" className="flex min-h-14 items-center gap-3 rounded-2xl border border-white/10 bg-white/[.03] p-4 text-sm text-white/80 hover:bg-white/[.08]"><ShieldCheck size={18} className="text-[#F2CF86]"/>Set up authenticator MFA</Link>
+          <Link href="/dashboard/workspace/security#mfa-settings" className="flex min-h-14 items-center gap-3 rounded-2xl border border-white/10 bg-white/[.03] p-4 text-sm text-white/80 hover:bg-white/[.08]"><ShieldCheck size={18} className="text-[#F2CF86]"/>Manage authenticator MFA</Link>
         </div>
         <div className="mt-5 rounded-2xl border border-amber-200/15 bg-amber-100/[.04] p-4 text-sm leading-6 text-amber-100/75">This Security Centre does not store credentials. A zero-knowledge vault, recovery flow, encrypted notes, import/export and account inventory are not available yet; never paste existing account passwords into the candidate analyser.</div>
       </LiquidLensSurface>

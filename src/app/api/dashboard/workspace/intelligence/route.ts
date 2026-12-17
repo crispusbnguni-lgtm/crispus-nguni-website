@@ -112,7 +112,7 @@ export async function POST(request: Request) {
     const calendarRecords = calendarReminders.map((reminder) => ({ id: reminder.id, remindAt: reminder.remindAt, status: reminder.status, updatedAt: reminder.updatedAt, pageTitle: reminder.block.page.title }));
     const academicRecords = academicActivities.map((activity) => ({ ...activity, title: [activity.course?.academicYear.name, activity.course?.terms[0]?.term.name, activity.course?.name, activity.title].filter(Boolean).join(" · ") }));
     const nutritionSummary = nutritionSelected ? { mealCount: nutritionMealCount, planCount: nutritionPlanCount, updatedAt: now } : null;
-    const records = normalizePersonalContext({ selectedSources: sources, tasks, projects, milestones, academicActivities: academicRecords, workspacePreferences, personalMemories, calendarReminders: calendarRecords, workspacePages, workspaceDatabases, finance: financeData, nutritionSummary });
+    const records = normalizePersonalContext({ selectedSources: sources, tasks, projects, milestones, academicActivities: academicRecords, workspacePreferences, personalMemories, calendarReminders: calendarRecords, workspacePages, workspaceDatabases, finance: financeData, nutritionSummary }, now);
     const insights = question ? (financeQuestion && selectedFinance ? derivePersonalInsights(records, now) : answerPersonalQuestion(question, records, now)) : derivePersonalInsights(records, now);
     return NextResponse.json({ success: true, insights, sourcesUsed: sources, contextWindowDays: { past: 30, future: 14 }, persistence: "request-only" }, { headers: NO_STORE });
   } catch {

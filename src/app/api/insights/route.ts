@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { readPortfolioContentBody } from "@/lib/portfolio-content-request";
+import { withPortfolioContentOrder } from "@/lib/portfolio-content-order";
 
 function getAdminUserId(request: Request) {
   const url = new URL(request.url);
   return url.searchParams.get("adminUserId")?.trim() || "";
 }
 
-async function getTargetPortfolio(request: Request) {
+async function getTargetPortfolio(request: Request, mutation = false) {
+  if (mutation) {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return { user: null, portfolio: null, error: originResponse };
+  }
   const user = await getCurrentUser();
 
   if (!user) {
@@ -136,7 +143,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const { portfolio, error } =
-      await getTargetPortfolio(request);
+      await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -151,7 +158,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const title = String(body.title ?? "").trim();
     const excerpt = String(body.excerpt ?? "").trim();
@@ -174,52 +183,44 @@ export async function POST(request: Request) {
 
     const baseSlug = createSlug(title) || "insight";
 
-    const existingCount = await prisma.insight.count({
-      where: {
-        portfolioId: portfolio.id,
-        slug: {
-          startsWith: baseSlug,
-        },
-      },
-    });
-
-    const slug =
-      existingCount === 0
-        ? baseSlug
-        : `${baseSlug}-${existingCount + 1}`;
-
     const publishedAt =
       publishedAtValue &&
-      !Number.isNaN(Date.parse(publishedAtValue))
-        ? new Date(publishedAtValue)
+      !Number.isNaN(Date.parse(String(publishedAtValue)))
+        ? new Date(String(publishedAtValue))
         : published
           ? new Date()
           : null;
 
-    const lastInsight = await prisma.insight.findFirst({
-      where: {
-        portfolioId: portfolio.id,
+    const insight = await withPortfolioContentOrder(
+      portfolio.id,
+      "insight",
+      async (tx) => {
+        const existingCount = await tx.insight.count({
+          where: { portfolioId: portfolio.id, slug: { startsWith: baseSlug } },
+        });
+        const slug = existingCount === 0 ? baseSlug : `${baseSlug}-${existingCount + 1}`;
+        const lastInsight = await tx.insight.findFirst({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "desc" },
+          select: { sortOrder: true },
+        });
+        return tx.insight.create({
+          data: {
+            portfolioId: portfolio.id,
+            title,
+            slug,
+            excerpt: excerpt || null,
+            content,
+            coverImage: coverImage || null,
+            category: category || null,
+            published,
+            featured,
+            publishedAt,
+            sortOrder: (lastInsight?.sortOrder ?? -1) + 1,
+          },
+        });
       },
-      orderBy: {
-        sortOrder: "desc",
-      },
-    });
-
-    const insight = await prisma.insight.create({
-      data: {
-        portfolioId: portfolio.id,
-        title,
-        slug,
-        excerpt: excerpt || null,
-        content,
-        coverImage: coverImage || null,
-        category: category || null,
-        published,
-        featured,
-        publishedAt,
-        sortOrder: (lastInsight?.sortOrder ?? -1) + 1,
-      },
-    });
+    );
 
     return NextResponse.json(
       {
@@ -245,7 +246,7 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const { portfolio, error } =
-      await getTargetPortfolio(request);
+      await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -260,7 +261,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const title = String(body.title ?? "").trim();
@@ -302,8 +305,8 @@ export async function PUT(request: Request) {
 
     const publishedAt =
       publishedAtValue &&
-      !Number.isNaN(Date.parse(publishedAtValue))
-        ? new Date(publishedAtValue)
+      !Number.isNaN(Date.parse(String(publishedAtValue)))
+        ? new Date(String(publishedAtValue))
         : published
           ? existingInsight.publishedAt || new Date()
           : null;
@@ -345,7 +348,7 @@ export async function PUT(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const { portfolio, error } =
-      await getTargetPortfolio(request);
+      await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -360,7 +363,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
 
@@ -374,67 +379,51 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const existingInsight = await prisma.insight.findFirst({
-      where: {
-        id,
-        portfolioId: portfolio.id,
-      },
-    });
+    const result = await withPortfolioContentOrder(
+      portfolio.id,
+      "insight",
+      async (tx) => {
+        const existingInsight = await tx.insight.findFirst({
+          where: { id, portfolioId: portfolio.id },
+        });
+        if (!existingInsight) return { kind: "not-found" as const };
 
-    if (!existingInsight) {
+        const data: {
+          published?: boolean;
+          featured?: boolean;
+          sortOrder?: number;
+          publishedAt?: Date | null;
+        } = {};
+        if (typeof body.published === "boolean") {
+          data.published = body.published;
+          data.publishedAt = body.published
+            ? existingInsight.publishedAt || new Date()
+            : null;
+        }
+        if (typeof body.featured === "boolean") data.featured = body.featured;
+        if (typeof body.sortOrder === "number") data.sortOrder = body.sortOrder;
+        if (Object.keys(data).length === 0) {
+          return { kind: "unchanged" as const, insight: existingInsight };
+        }
+        const insight = await tx.insight.update({
+          where: { id: existingInsight.id },
+          data,
+        });
+        return { kind: "updated" as const, insight };
+      },
+    );
+
+    if (result.kind === "not-found") {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Insight not found.",
-        },
-        { status: 404 }
+        { success: false, message: "Insight not found." },
+        { status: 404 },
       );
     }
-
-    const data: {
-      published?: boolean;
-      featured?: boolean;
-      sortOrder?: number;
-      publishedAt?: Date | null;
-    } = {};
-
-    if (typeof body.published === "boolean") {
-      data.published = body.published;
-
-      if (body.published) {
-        data.publishedAt =
-          existingInsight.publishedAt || new Date();
-      } else {
-        data.publishedAt = null;
-      }
-    }
-
-    if (typeof body.featured === "boolean") {
-      data.featured = body.featured;
-    }
-
-    if (typeof body.sortOrder === "number") {
-      data.sortOrder = body.sortOrder;
-    }
-
-    if (Object.keys(data).length === 0) {
-      return NextResponse.json({
-        success: true,
-        message: "No changes were requested.",
-        insight: existingInsight,
-      });
-    }
-
-    const insight = await prisma.insight.update({
-      where: {
-        id: existingInsight.id,
-      },
-      data,
-    });
+    const insight = result.insight;
 
     return NextResponse.json({
       success: true,
-      message: "Insight updated successfully.",
+      message: result.kind === "unchanged" ? "No changes were requested." : "Insight updated successfully.",
       insight,
     });
   } catch (error) {
@@ -453,7 +442,7 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const { portfolio, error } =
-      await getTargetPortfolio(request);
+      await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -468,7 +457,9 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
 

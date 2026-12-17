@@ -45,6 +45,12 @@ registerHooks({
         shortCircuit: true,
       };
     }
+    if (specifier === "@/lib/auth-diagnostics" && context.parentURL?.endsWith("/src/lib/auth.ts")) {
+      return {
+        url: dataModule("export function reportAuthOperationFailure() {}"),
+        shortCircuit: true,
+      };
+    }
     if (specifier === "node:crypto" && context.parentURL?.endsWith("/src/lib/auth.ts")) {
       return {
         url: dataModule("export const randomUUID = () => globalThis.__adminAuditCrypto.randomUUID();"),

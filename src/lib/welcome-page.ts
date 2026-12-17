@@ -9,6 +9,11 @@ export type WelcomePageGlassSettings = {
 };
 
 export type WelcomePageContent = {
+  contextualGreetings?: {
+    automatic: boolean;
+    atmosphere?: boolean;
+    messages: Partial<Record<"night" | "morning" | "afternoon" | "evening" | "late", string>>;
+  };
   hero: {
     badge: string;
     title: string;
@@ -239,6 +244,11 @@ export function isWelcomePageContent(
   const cta = value.cta;
   const footer = value.footer;
   const appearance = value.appearance;
+  const greetings = value.contextualGreetings;
+  const greetingMessages = isRecord(greetings) && isRecord(greetings.messages) ? greetings.messages : null;
+  if (greetings !== undefined && (!isRecord(greetings) || typeof greetings.automatic !== "boolean" || (greetings.atmosphere !== undefined && typeof greetings.atmosphere !== "boolean") ||
+    !greetingMessages || !["night", "morning", "afternoon", "evening", "late"].every(key =>
+      greetingMessages[key] === undefined || (typeof greetingMessages[key] === "string" && greetingMessages[key].length <= 120)))) return false;
   if (!isRecord(hero) || !isRecord(features) || !isRecord(audiences) || !isRecord(steps) ||
       !isRecord(cta) || !isRecord(footer) || !isRecord(appearance)) return false;
 
@@ -398,6 +408,10 @@ export function resolveWelcomePageBackground(
     backgroundColor: content.appearance.backgroundColor,
     accentColor: content.appearance.accentColor,
   };
+}
+
+export function welcomePageBackgroundPositionClass(contained: boolean): "absolute" | "fixed" {
+  return contained ? "absolute" : "fixed";
 }
 
 export function readWelcomePageStorage(

@@ -1,3 +1,5 @@
+import { PortfolioRichText } from "@/components/portfolio/PortfolioRichText";
+
 type Education = {
   id: string;
   institution: string;
@@ -109,9 +111,7 @@ export function EducationSection({
                   </div>
 
                   {item.description && (
-                    <p className="mt-6 max-w-4xl text-base leading-8 text-white/50">
-                      {item.description}
-                    </p>
+                    <PortfolioRichText text={item.description} className="mt-6 max-w-4xl text-base leading-7 text-white/65" />
                   )}
                 </div>
               </article>

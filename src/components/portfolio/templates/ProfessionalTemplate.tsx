@@ -8,13 +8,19 @@ import { ProjectsSection } from "../sections/ProjectsSection";
 import { TestimonialsSection } from "../sections/TestimonialsSection";
 import { InsightsSection } from "../sections/InsightsSection";
 import { safePortfolioExternalLink, safePortfolioPhoneHref } from "@/lib/portfolio-public";
+import { PublicPortfolioActions } from "./PublicPortfolioActions";
+import { SocialProfileLinks } from "./SocialProfileLinks";
+import { resolvePublishedSocialProfiles } from "@/lib/product/social-profiles";
+import { PortfolioMediaSection, PortfolioTimelineSection } from "./PortfolioShowcaseSections";
 
 type ProfessionalTemplateProps = {
   portfolio: PortfolioData;
+  publicOrigin?: string | null;
 };
 
-type PortfolioData = {
+export type PortfolioData = {
   slug: string;
+  published?: boolean;
   name: string;
   title: string;
   bio: string | null;
@@ -124,7 +130,14 @@ type PortfolioData = {
 
 export function ProfessionalTemplate({
   portfolio,
+  publicOrigin = null,
 }: ProfessionalTemplateProps) {
+  const socialProfiles = resolvePublishedSocialProfiles({
+    profiles: { linkedin: portfolio.linkedin, instagram: portfolio.instagram, facebook: portfolio.facebook, youtube: portfolio.youtube, tiktok: portfolio.tiktok },
+    published: portfolio.published === true,
+    showContact: portfolio.showContact,
+  });
+  const website = safePortfolioExternalLink(portfolio.website);
   return (
     <>
       {portfolio.showHero && (
@@ -153,6 +166,8 @@ export function ProfessionalTemplate({
         <ExperienceSection experiences={portfolio.experiences} />
       )}
 
+      <PortfolioTimelineSection portfolio={portfolio} />
+
       {portfolio.showEducation && (
         <EducationSection education={portfolio.education} />
       )}
@@ -164,6 +179,8 @@ export function ProfessionalTemplate({
       {portfolio.showProjects && (
         <ProjectsSection projects={portfolio.projects} />
       )}
+
+      <PortfolioMediaSection portfolio={portfolio} />
 
       {portfolio.showTestimonials && (
         <TestimonialsSection
@@ -222,31 +239,24 @@ export function ProfessionalTemplate({
                 </a>
               )}
 
-              {safePortfolioExternalLink(portfolio.website) && (
-                <a
-                  href={safePortfolioExternalLink(portfolio.website)!}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-full border border-white/10 bg-white/5 px-6 py-3.5 text-sm font-medium transition hover:bg-white/10"
-                >
-                  Website
-                </a>
-              )}
-
-              {safePortfolioExternalLink(portfolio.linkedin) && (
-                <a
-                  href={safePortfolioExternalLink(portfolio.linkedin)!}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-full border border-white/10 bg-white/5 px-6 py-3.5 text-sm font-medium transition hover:bg-white/10"
-                >
-                  LinkedIn
-                </a>
-              )}
             </div>
+
+            {(website || socialProfiles.length > 0) && <div className="mt-10">
+              <h3 className="text-sm font-semibold uppercase tracking-[0.2em] text-white/55">Online presence</h3>
+              {website && (
+                <p className="mt-3"><a href={website} target="_blank" rel="noopener noreferrer" className="text-sm underline decoration-white/30 underline-offset-4 hover:decoration-white">Website</a></p>
+              )}
+              <SocialProfileLinks
+                profiles={{ linkedin: portfolio.linkedin, instagram: portfolio.instagram, facebook: portfolio.facebook, youtube: portfolio.youtube, tiktok: portfolio.tiktok }}
+                published={portfolio.published === true}
+                showContact={portfolio.showContact}
+              />
+            </div>}
           </div>
         </section>
       )}
+
+      <PublicPortfolioActions name={portfolio.name} title={portfolio.title} slug={portfolio.slug} contactAvailable={portfolio.showContact} publicOrigin={publicOrigin} />
     </>
   );
 }

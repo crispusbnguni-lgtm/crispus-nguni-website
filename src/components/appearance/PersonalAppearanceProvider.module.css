@@ -1,0 +1,11 @@
+.scope {
+  color-scheme: dark;
+  font-family: var(--reader-font-family, system-ui, sans-serif);
+}
+
+.scope[data-reduce-motion="true"] :global(*) {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+  transition-duration: 0.01ms !important;
+}

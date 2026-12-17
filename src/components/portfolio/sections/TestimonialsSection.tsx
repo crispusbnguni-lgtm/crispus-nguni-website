@@ -1,3 +1,5 @@
+import { PortfolioRichText } from "@/components/portfolio/PortfolioRichText";
+
 type Testimonial = {
   id: string;
   name: string;
@@ -91,9 +93,7 @@ export function TestimonialsSection({
                   <Stars rating={testimonial.rating} />
                 )}
 
-                <blockquote className="mt-6 text-base leading-8 text-white/60">
-                  “{testimonial.message}”
-                </blockquote>
+                <blockquote className="mt-6 text-base leading-7 text-white/70"><PortfolioRichText text={testimonial.message} /></blockquote>
 
                 <div className="mt-8 flex items-center gap-4">
                   <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-full border border-white/10 bg-[#126BFF]/10">

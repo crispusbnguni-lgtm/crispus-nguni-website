@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { readPortfolioContentBody } from "@/lib/portfolio-content-request";
+import { withPortfolioContentOrder } from "@/lib/portfolio-content-order";
 
 function getAdminUserId(request: Request) {
   const url = new URL(request.url);
   return url.searchParams.get("adminUserId")?.trim() || "";
 }
 
-async function getTargetPortfolio(request: Request) {
+async function getTargetPortfolio(request: Request, mutation = false) {
+  if (mutation) {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return { user: null, portfolio: null, error: originResponse };
+  }
   const user = await getCurrentUser();
 
   if (!user) {
@@ -123,7 +130,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -138,7 +145,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const institution = String(body.institution ?? "").trim();
     const degree = String(body.degree ?? "").trim();
@@ -197,26 +206,31 @@ export async function POST(request: Request) {
       }
     }
 
-    const educationCount = await prisma.education.count({
-      where: {
-        portfolioId: portfolio.id,
+    const education = await withPortfolioContentOrder(
+      portfolio.id,
+      "education",
+      async (tx) => {
+        const lastEducation = await tx.education.findFirst({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "desc" },
+          select: { sortOrder: true },
+        });
+        return tx.education.create({
+          data: {
+            portfolioId: portfolio.id,
+            institution,
+            degree,
+            field: field || null,
+            location: location || null,
+            startDate,
+            endDate: current ? null : endDate,
+            current,
+            description: description || null,
+            sortOrder: (lastEducation?.sortOrder ?? -1) + 1,
+          },
+        });
       },
-    });
-
-    const education = await prisma.education.create({
-      data: {
-        portfolioId: portfolio.id,
-        institution,
-        degree,
-        field: field || null,
-        location: location || null,
-        startDate,
-        endDate: current ? null : endDate,
-        current,
-        description: description || null,
-        sortOrder: educationCount,
-      },
-    });
+    );
 
     return NextResponse.json(
       {
@@ -241,7 +255,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -256,7 +270,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const institution = String(body.institution ?? "").trim();
@@ -370,7 +386,7 @@ export async function PUT(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -385,7 +401,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
 
@@ -437,14 +455,14 @@ export async function PATCH(request: Request) {
     }
 
     if (typeof body.sortOrder === "number") {
-      const education = await prisma.education.update({
-        where: {
-          id: existingEducation.id,
-        },
-        data: {
-          sortOrder: body.sortOrder,
-        },
-      });
+      const education = await withPortfolioContentOrder(
+        portfolio.id,
+        "education",
+        (tx) => tx.education.update({
+          where: { id: existingEducation.id },
+          data: { sortOrder: body.sortOrder as number },
+        }),
+      );
 
       return NextResponse.json({
         success: true,
@@ -473,7 +491,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -488,7 +506,9 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
 

@@ -4,17 +4,33 @@ import type { CSSProperties } from "react";
 import type { Prisma } from "@prisma/client";
 import { requireUser } from "../../lib/authorization";
 import { prisma } from "../../lib/prisma";
+import { summarizeDashboardLeadGroups } from "@/lib/lead-dashboard-summary";
 import { LogoutButton } from "../../components/auth/LogoutButton";
 import { NotificationBell } from "@/components/dashboard/NotificationBell";
+import { DashboardWidgetStudio } from "@/components/dashboard/DashboardWidgetStudio";
+import { PersonalAppearanceControlPanel, PersonalAppearanceProvider } from "@/components/appearance/PersonalAppearanceProvider";
 import { LiquidLensSurface } from "@/components/ui/LiquidLensSurface";
+import { LensGlass } from "@/components/ui/LensGlass";
+import greetingStyles from "@/components/personalization/ContextualGreeting.module.css";
+import { ContextualGreeting, GreetingAtmosphere, GreetingSettings } from "@/components/personalization/ContextualGreeting";
+import { ContextualRecommendation } from "@/components/personalization/ContextualRecommendation";
+import { resolveWelcomePageContent } from "@/lib/welcome-page";
+import { accountPersonalizationLocales } from "@/lib/personalization-locale-server";
 import {
   MotionCard,
-  MotionCount,
   MotionReveal,
   MotionArrow,
 } from "@/components/dashboard/DashboardMotion";
 
-type DashboardLead = Prisma.LeadGetPayload<Record<string, never>>;
+type DashboardLead = Pick<
+  Prisma.LeadGetPayload<Record<string, never>>,
+  "id" | "name" | "email" | "company" | "createdAt" | "source" | "temperature" | "status"
+>;
+type DashboardLeadGroup = {
+  temperature: string;
+  status: string;
+  _count: { _all: number };
+};
 
 const glassCard =
   "group relative min-w-0 overflow-hidden rounded-3xl motion-reduce:transform-none motion-reduce:transition-none";
@@ -111,35 +127,50 @@ function DashboardIcon({
 
 export default async function DashboardPage() {
   const user = await requireUser();
+  const greetingLocales = await accountPersonalizationLocales(user.id);
+  const greetingWorkspace = await prisma.personalWorkspace.findUnique({ where: { userId: user.id }, select: { timezone: true } }).catch(() => null);
+  const greetingStudio = await prisma.welcomePageSettings.findUnique({ where: { key: "main" }, select: { content: true } }).then(settings => resolveWelcomePageContent(settings?.content, false).contextualGreetings).catch(() => undefined);
 
-  const portfolio = await prisma.portfolioSite.findUnique({
-    where: {
-      userId: user.id,
-    },
-    include: {
-      leads: {
-        orderBy: {
-          createdAt: "desc",
+  // getCurrentUser already loads this account's portfolio metadata. Reuse it
+  // rather than issuing a second PortfolioSite lookup and hydrating every lead.
+  const portfolio = user.portfolioSite;
+  let leadGroups: DashboardLeadGroup[] = [];
+  let leads: DashboardLead[] = [];
+  if (portfolio) {
+    [leadGroups, leads] = await Promise.all([
+      prisma.lead.groupBy({
+        by: ["temperature", "status"],
+        where: { portfolioId: portfolio.id },
+        _count: { _all: true },
+      }),
+      prisma.lead.findMany({
+        where: { portfolioId: portfolio.id },
+        orderBy: { createdAt: "desc" },
+        take: 8,
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          company: true,
+          createdAt: true,
+          source: true,
+          temperature: true,
+          status: true,
         },
-      },
-    },
-  });
+      }),
+    ]);
+  }
 
-  const leads: DashboardLead[] = portfolio?.leads ?? [];
-
-  const totalLeads = leads.length;
-  const hotLeads = leads.filter(
-    (lead) => lead.temperature === "HOT",
-  ).length;
-  const qualifiedLeads = leads.filter(
-    (lead) => lead.status === "QUALIFIED",
-  ).length;
-  const convertedLeads = leads.filter(
-    (lead) => lead.status === "CONVERTED",
-  ).length;
+  const { totalLeads, hotLeads, qualifiedLeads, convertedLeads } =
+    summarizeDashboardLeadGroups(leadGroups.map((group) => ({
+      temperature: group.temperature,
+      status: group.status,
+      count: group._count._all,
+    })));
 
   const statistics = [
     {
+      id: "total-leads" as const,
       label: "Total Leads",
       value: totalLeads,
       detail: "People who contacted you",
@@ -147,6 +178,7 @@ export default async function DashboardPage() {
       icon: "people" as const,
     },
     {
+      id: "hot-leads" as const,
       label: "Hot Leads",
       value: hotLeads,
       detail: "Require your attention",
@@ -154,6 +186,7 @@ export default async function DashboardPage() {
       icon: "leads" as const,
     },
     {
+      id: "qualified-leads" as const,
       label: "Qualified",
       value: qualifiedLeads,
       detail: "Potential opportunities",
@@ -161,6 +194,7 @@ export default async function DashboardPage() {
       icon: "portfolio" as const,
     },
     {
+      id: "converted-leads" as const,
       label: "Converted",
       value: convertedLeads,
       detail: "Successful conversions",
@@ -203,7 +237,7 @@ export default async function DashboardPage() {
   ];
 
   return (
-    <main className="relative min-h-screen overflow-x-clip bg-transparent px-4 py-5 text-[var(--text)] transition-colors duration-300 motion-reduce:transition-none sm:px-6 sm:py-8 lg:px-8">
+    <main className="relative min-h-screen overflow-x-clip bg-transparent px-4 py-4 text-[var(--text)] transition-colors duration-300 motion-reduce:transition-none sm:px-6 sm:py-6 lg:px-8">
       <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[520px] overflow-hidden">
         <div className="absolute -left-40 top-0 h-80 w-80 rounded-full bg-[#126BFF]/[0.07] blur-[100px]" />
         <div className="absolute -right-32 top-20 h-72 w-72 rounded-full bg-[#D9A441]/[0.055] blur-[100px]" />
@@ -214,7 +248,7 @@ export default async function DashboardPage() {
         <MotionReveal y={-12}>
           <LiquidLensSurface
             radius={24}
-            className="relative flex min-w-0 flex-col gap-5 rounded-3xl p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between"
+            className="relative flex min-w-0 flex-col gap-3 rounded-3xl p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between"
           >
             <div className="min-w-0">
               <Link
@@ -277,49 +311,39 @@ export default async function DashboardPage() {
           </LiquidLensSurface>
         </MotionReveal>
 
-        <section className="py-8 sm:py-12">
+        <section className="pt-5 pb-7 sm:pt-7 sm:pb-9">
+          <PersonalAppearanceProvider accountId={user.id} scope="dashboard">
+          <GreetingSettings key={user.id} accountId={user.id} name={user.name} savedTimezone={greetingWorkspace?.timezone} studio={greetingStudio} initialLocale={greetingLocales.locale} browserLocale={greetingLocales.browserLocale} />
           {/* Welcome hero */}
           <MotionReveal delay={0.08} y={24}>
-            <LiquidLensSurface
-              radius={32}
-              intensity="strong"
-              className="relative overflow-hidden rounded-[2rem] p-6 sm:p-9 lg:p-12"
+            <LensGlass
+              useResolvedAppearance
+              className={`${greetingStyles.hero} relative overflow-hidden rounded-[2rem] p-5 sm:p-7 lg:p-9`}
             >
+              <GreetingAtmosphere key={user.id} accountId={user.id} savedTimezone={greetingWorkspace?.timezone} studio={greetingStudio} />
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.045] via-transparent to-[#126BFF]/[0.045]"
               />
 
               <div className="relative min-w-0">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -right-10 -top-16 h-64 w-64 rounded-full border border-white/[0.12] shadow-[inset_0_0_50px_rgba(255,255,255,0.025)]"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-16 top-12 h-32 w-32 rounded-full border border-white/[0.12]"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-28 right-24 h-52 w-52 rounded-full bg-[#126BFF]/[0.07] blur-3xl"
-                />
-
                 <div className="relative max-w-3xl">
                   <div className="inline-flex items-center gap-2 rounded-full border border-[#D9A441]/25 bg-[#D9A441]/[0.055] px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-[#D9A441]">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#D9A441] shadow-[0_0_10px_rgba(217,164,65,0.65)]" />
                     My Workspace
                   </div>
 
-                  <h1 className="mt-5 break-words text-3xl font-semibold tracking-tight sm:text-4xl lg:text-5xl">
-                    Welcome, {user.name || "Professional"}.
+                  <h1 className="mt-3 break-words text-3xl font-semibold tracking-tight sm:text-4xl lg:text-[2.75rem]">
+                    <ContextualGreeting key={user.id} accountId={user.id} name={user.name} savedTimezone={greetingWorkspace?.timezone} studio={greetingStudio} initialLocale={greetingLocales.locale} browserLocale={greetingLocales.browserLocale} />
                   </h1>
+                  <ContextualRecommendation key={`${user.id}:context`} accountId={user.id} initialLocale={greetingLocales.locale} browserLocale={greetingLocales.browserLocale} />
 
-                  <p className="mt-4 max-w-2xl text-base leading-7 text-[var(--text-muted)] sm:text-lg sm:leading-8">
+                  <p className="mt-3 max-w-2xl text-base leading-7 text-[var(--text-muted)] sm:text-lg sm:leading-8">
                     Your professional presence, client relationships and
                     opportunities, brought together in one workspace.
                   </p>
 
-                  <div className="mt-7 flex flex-wrap gap-3">
+                  <div className="mt-5 flex flex-wrap gap-3">
                     <Link
                       href="/dashboard/portfolio"
                       className={`${glassButton} border-[#126BFF]/30 bg-[#126BFF]/[0.10] hover:border-[#126BFF]/50 hover:bg-[#126BFF]/[0.16]`}
@@ -336,69 +360,27 @@ export default async function DashboardPage() {
                   </div>
                 </div>
               </div>
-            </LiquidLensSurface>
+            </LensGlass>
           </MotionReveal>
 
-          {/* Animated statistics */}
-          <div className="mt-6 grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {statistics.map((stat, index) => (
-              <MotionCard key={stat.label} delay={index * 0.07}>
-                <LiquidLensSurface
-                  radius={24}
-                  intensity="subtle"
-                  className={`${glassCard} h-full p-5 sm:p-6`}
-                  style={
-                    {
-                      "--stat-accent": stat.color,
-                    } as CSSProperties
-                  }
-                >
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-5 top-0 h-px opacity-70"
-                    style={{
-                      background: `linear-gradient(90deg, transparent, ${stat.color}70, transparent)`,
-                    }}
-                  />
-
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[var(--text-muted)]">
-                        {stat.label}
-                      </p>
-
-                      <MotionCount
-                        value={stat.value}
-                        className="mt-3 block text-4xl font-semibold tracking-tight tabular-nums"
-                      />
-                    </div>
-
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--stat-accent)]/25 bg-[var(--stat-accent)]/[0.10] text-[var(--stat-accent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                      <DashboardIcon name={stat.icon} />
-                    </div>
-                  </div>
-
-                  <p className="mt-4 text-sm text-[var(--text-muted)]">
-                    {stat.detail}
-                  </p>
-
-                  <div className="mt-5 h-1 overflow-hidden rounded-full bg-white/[0.07]">
-                    <div
-                      className="h-full w-1/3 origin-left rounded-full"
-                      style={{
-                        background: stat.color,
-                        boxShadow: `0 0 12px ${stat.color}55`,
-                      }}
-                    />
-                  </div>
-                </LiquidLensSurface>
-              </MotionCard>
-            ))}
-          </div>
+            <PersonalAppearanceControlPanel scope="dashboard" />
+            <DashboardWidgetStudio
+              accountId={user.id}
+              statistics={statistics}
+              portfolio={portfolio ? { slug: portfolio.slug, title: portfolio.title, published: portfolio.published } : null}
+              recentLeads={leads.map((lead) => ({
+                id: lead.id,
+                name: lead.name,
+                email: lead.email,
+                company: lead.company,
+                createdAt: lead.createdAt.toISOString(),
+              }))}
+            />
+          </PersonalAppearanceProvider>
 
           {/* Workspace tools */}
           <MotionReveal delay={0.05} y={18}>
-            <div className="mt-12">
+            <div className="mt-8">
               <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--text-muted)]">

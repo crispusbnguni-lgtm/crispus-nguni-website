@@ -19,7 +19,7 @@ test("daily diary searches foods and saved recipes and records their correct sou
   assert.match(source, /nutritionDateTimeInTimezoneToIso/);
 });
 
-test("Nutrition tab order groups daily logging, catalogue and planning; tile uses shared Liquid Glass styling", async () => {
+test("Nutrition tab order groups daily logging, catalogue and planning; surfaces use shared appearance styling", async () => {
   const source = await readFile(new URL("../src/components/workspace/WorkspaceNutrition.tsx", import.meta.url), "utf8");
   assert.match(source, /label: "Daily food log"/);
   assert.match(source, /label: "Food catalogue"/);
@@ -27,15 +27,19 @@ test("Nutrition tab order groups daily logging, catalogue and planning; tile use
   assert.match(source, /role="tablist"/);
   assert.match(source, /role="tabpanel"/);
   assert.match(source, /onKeyDown=\{\(event\) => \{/);
-  assert.match(source, /<LiquidLensSurface radius=\{28\}/);
+  assert.match(source, /<LiquidLensSurface className="p-4 sm:p-5"/);
+  assert.match(source, /<WorkspaceSectionNav active="nutrition"\s*\/>/);
+  assert.doesNotMatch(source, /radius=\{/);
   assert.doesNotMatch(source, /radial-gradient|linear-gradient\(135deg,rgba\(22,33,32/);
 });
 
-test("Nutrition has one direct route back to Workspace and no external or duplicate content links", async () => {
+test("Nutrition uses shared workspace navigation and no redundant direct route controls", async () => {
   const source = await readFile(new URL("../src/components/workspace/WorkspaceNutrition.tsx", import.meta.url), "utf8");
-  assert.match(source, /<Link href="\/dashboard\/workspace"/);
-  assert.equal((source.match(/<Link\b/g) ?? []).length, 1);
-  assert.equal((source.match(/href=/g) ?? []).length, 1);
+  assert.match(source, /import \{ WorkspaceSectionNav \} from "@\/components\/workspace\/WorkspaceSectionNav"/);
+  assert.doesNotMatch(source, /Back to Workspace|<Link\b|href=/);
+  assert.doesNotMatch(source, /overflow-x-auto/);
+  assert.match(source, /inline-flex min-h-11 min-w-0 items-center justify-center gap-2/);
+  assert.match(source, /grid grid-cols-2 gap-2 sm:flex sm:flex-wrap/);
   const paths = ["WorkspaceDailyFoodLog.tsx", "WorkspaceNutritionRecipes.tsx", "WorkspaceNutritionHydration.tsx", "NutritionIntelligencePanel.tsx", "KenyanNutritionGuide.tsx"];
   for (const file of paths) {
     const source = await readFile(new URL(`../src/components/workspace/${file}`, import.meta.url), "utf8");

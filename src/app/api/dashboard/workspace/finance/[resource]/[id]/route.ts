@@ -2,19 +2,20 @@ import { NextResponse } from "next/server";
 import { requireApiUser, requireSameOriginApiRequest } from "@/lib/authorization";
 import { updateFinanceResource } from "@/lib/personal-workspace-finance";
 import { parseFinanceUpdate } from "@/lib/personal-workspace-finance-core";
+import { readBoundedRequestJson } from "@/lib/bounded-request-body";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ resource: string; id: string }> };
 const resources = ["transactions", "positions", "budgets", "goals", "debts", "recurring", "reminders"] as const;
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "no-store, max-age=0" } });
-async function readBody(request: Request): Promise<unknown> { const raw = await request.text(); if (new TextEncoder().encode(raw).byteLength > 16_000) throw new Error("Request too large."); return JSON.parse(raw); }
+async function readBody(request: Request): Promise<unknown> { return readBoundedRequestJson(request, 16_000); }
 
 export async function PATCH(request: Request, context: Context) {
   const originFailure = requireSameOriginApiRequest(request); if (originFailure) return originFailure;
   const auth = await requireApiUser(); if (auth.response) return auth.response;
   const { resource, id } = await context.params;
   if (!resources.includes(resource as typeof resources[number]) || !id || id.length > 128) return json({ success: false, message: "Finance record not found." }, 404);
-  let body: unknown; try { body = await readBody(request); } catch { return json({ success: false, message: "Invalid request body." }, 400); }
+  let body: unknown; try { body = await readBody(request); } catch (error) { return json({ success: false, message: "Invalid request body." }, error instanceof Error && error.message === "Request is too large." ? 413 : 400); }
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.getPrototypeOf(body) !== Object.prototype || Object.keys(body).some((key) => key !== "data")) return json({ success: false, message: "Invalid request body." }, 400);
   const parsed = parseFinanceUpdate(resource, (body as Record<string, unknown>).data);
   if (!parsed.success) return json({ success: false, message: parsed.message }, 400);

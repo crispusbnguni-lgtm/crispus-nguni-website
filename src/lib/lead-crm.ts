@@ -48,7 +48,7 @@ export async function lockLeadContacts(
     .sort();
 
   for (const key of keys) {
-  await tx.$queryRaw`
+  await tx.$executeRaw`
     SELECT pg_advisory_xact_lock(hashtext(${portfolioId}), hashtext(${key}))
   `;
 }

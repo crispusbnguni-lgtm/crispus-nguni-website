@@ -9,9 +9,11 @@ const dataModule = (source) => `data:text/javascript,${encodeURIComponent(source
 
 globalThis.__adminRouteState = {
   allowed: false,
+  superAdminAllowed: false,
   permissions: [],
   reads: 0,
   writes: 0,
+  storageCalls: 0,
   auditRecords: [],
 };
 
@@ -91,6 +93,10 @@ registerHooks({
             }
             return { user: { id: "verified-admin", role: "SUPER_ADMIN" }, response: null };
           }
+          export async function requireApiSuperAdmin() {
+            if (!globalThis.__adminRouteState.superAdminAllowed) return { user: null, response: { status: 403, body: { message: "Super Admin required." } } };
+            return { user: { id: "verified-admin", role: "SUPER_ADMIN" }, response: null };
+          }
           export function requireSameOriginApiRequest(request) {
             try {
               const origin = request.headers.get("origin");
@@ -106,7 +112,29 @@ registerHooks({
       };
     }
     if (specifier === "@/lib/prisma") {
-      return { url: dataModule("export const prisma = globalThis.__adminRoutePrisma;"), shortCircuit: true };
+      return { url: dataModule(`export const prisma = {
+        ...globalThis.__adminRoutePrisma,
+        async $transaction(operation) { return operation({ ...globalThis.__adminRoutePrisma, backgroundOption: { async updateMany() {}, async create({ data }) { return { id: "background-1", ...data }; } } }); },
+      };`), shortCircuit: true };
+    }
+    if (specifier === "@/lib/supabase-admin") {
+      return { url: dataModule(`export const supabaseAdmin = { storage: { from() { return {
+        async upload() { globalThis.__adminRouteState.storageCalls += 1; return { error: null }; },
+        getPublicUrl(path) { return { data: { publicUrl: "https://media.example/" + path } }; },
+        async remove() { return { error: null }; },
+      }; } } };`), shortCircuit: true };
+    }
+    if (specifier === "@/lib/admin-audit") {
+      return { url: dataModule("export async function resolveAdminAuditActor(){return {userId:'verified-admin'}}; export async function writeAdminAudit(){}"), shortCircuit: true };
+    }
+    if (specifier === "@/lib/background-media") {
+      return { url: dataModule("export async function hasAllowedBackgroundMediaSignature(){return true}"), shortCircuit: true };
+    }
+    if (specifier === "@/lib/background-governance") {
+      return { url: dataModule("export async function lockBackgroundOptionWrites(){}"), shortCircuit: true };
+    }
+    if (specifier === "@/lib/observability") {
+      return { url: dataModule("export function reportOperationalFailure(){}"), shortCircuit: true };
     }
     return nextResolve(specifier, context);
   },
@@ -116,13 +144,16 @@ const [{ GET: getAccounts }, { GET: getSessions, DELETE: revokeSession }] = awai
   import("../src/app/api/admin/accounts/route.ts"),
   import("../src/app/api/admin/sessions/route.ts"),
 ]);
+const { POST: uploadBackground } = await import("../src/app/api/admin/backgrounds/upload/route.ts");
 
 function reset(allowed = false) {
   Object.assign(state(), {
     allowed,
+    superAdminAllowed: allowed,
     permissions: [],
     reads: 0,
     writes: 0,
+    storageCalls: 0,
     auditRecords: [],
   });
 }
@@ -180,7 +211,6 @@ test("all Admin APIs use centralized permission checks at the server boundary", 
     ["src/app/api/admin/sessions/route.ts", 'requireApiPermission("SESSION_VIEW")', 'requireApiPermission("SESSION_REVOKE")'],
     ["src/app/api/admin/backgrounds/route.ts", 'requireApiPermission("CONTENT_MODERATE")'],
     ["src/app/api/admin/backgrounds/[id]/route.ts", 'requireApiPermission("CONTENT_MODERATE")'],
-    ["src/app/api/admin/backgrounds/upload/route.ts", 'requireApiPermission("CONTENT_MODERATE")'],
     ["src/app/api/admin/backgrounds/welcome-page/route.ts", 'requireApiPermission("CMS_MANAGE")'],
     ["src/app/api/admin/backgrounds/welcome-page/media/route.ts", 'requireApiPermission("CMS_MANAGE")'],
     ["src/app/api/admin/backgrounds/welcome-page/preview/route.ts", 'requireApiPermission("CMS_MANAGE")'],
@@ -199,7 +229,6 @@ test("all Admin APIs use centralized permission checks at the server boundary", 
     "src/app/api/admin/sessions/route.ts",
     "src/app/api/admin/backgrounds/route.ts",
     "src/app/api/admin/backgrounds/[id]/route.ts",
-    "src/app/api/admin/backgrounds/upload/route.ts",
     "src/app/api/admin/backgrounds/welcome-page/route.ts",
     "src/app/api/admin/backgrounds/welcome-page/media/route.ts",
     "src/app/api/display-studio/route.ts",
@@ -208,4 +237,32 @@ test("all Admin APIs use centralized permission checks at the server boundary", 
     const source = await readFile(path.join(projectRoot, relativePath), "utf8");
     assert.match(source, /requireSameOriginApiRequest\(request\)/, `${relativePath} validates request origin`);
   }
+});
+
+test("background upload preserves the exact Super Admin and same-origin contract", async () => {
+  reset(false);
+  const correctOrigin = "https://example.test";
+  const request = (origin) => new Request(`${correctOrigin}/api/admin/backgrounds/upload`, {
+    method: "POST",
+    headers: origin === undefined ? {} : { origin },
+    body: new FormData(),
+  });
+
+  assert.equal((await uploadBackground(request(undefined)).then((result) => result.status)), 403);
+  assert.equal((await uploadBackground(request("https://attacker.test")).then((result) => result.status)), 403);
+  assert.equal((await uploadBackground(request(correctOrigin)).then((result) => result.status)), 403);
+  assert.equal(state().storageCalls, 0);
+
+  reset(true);
+  const form = new FormData();
+  form.append("file", new File([Uint8Array.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0])], "background.png", { type: "image/png" }));
+  const accepted = await uploadBackground(new Request(`${correctOrigin}/api/admin/backgrounds/upload`, { method: "POST", headers: { origin: correctOrigin }, body: form }));
+  assert.equal(accepted.status, 201);
+  assert.equal(state().storageCalls, 1);
+
+  const source = await readFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/app/api/admin/backgrounds/upload/route.ts"), "utf8");
+  assert.match(source, /requireApiSuperAdmin\(\)/);
+  assert.doesNotMatch(source, /requireApiPermission\(/);
+  assert.ok(source.indexOf("requireSameOriginApiRequest(request)") < source.indexOf("requireApiSuperAdmin()"));
+  assert.ok(source.indexOf("requireApiSuperAdmin()") < source.indexOf("storage.from("));
 });

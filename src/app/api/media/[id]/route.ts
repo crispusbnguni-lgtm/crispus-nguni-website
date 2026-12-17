@@ -85,10 +85,9 @@ export async function GET(
       const isOwner =
         currentUser?.id === media.portfolio.userId;
 
-      const isSuperAdmin =
-        currentUser?.role === "SUPER_ADMIN";
-
-      if (!isOwner && !isSuperAdmin) {
+      // Cross-account private-media inspection remains denied until the
+      // purpose-bound inspection controls are available and audited.
+      if (!isOwner) {
         return NextResponse.json(
           {
             success: false,

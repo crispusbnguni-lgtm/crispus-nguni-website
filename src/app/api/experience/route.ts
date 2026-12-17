@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireSameOriginApiRequest } from "@/lib/authorization";
+import { readPortfolioContentBody } from "@/lib/portfolio-content-request";
+import { withPortfolioContentOrder } from "@/lib/portfolio-content-order";
 
 function getAdminUserId(request: Request) {
   const url = new URL(request.url);
   return url.searchParams.get("adminUserId")?.trim() || "";
 }
 
-async function getTargetPortfolio(request: Request) {
+async function getTargetPortfolio(request: Request, mutation = false) {
+  if (mutation) {
+    const originResponse = requireSameOriginApiRequest(request);
+    if (originResponse) return { user: null, portfolio: null, error: originResponse };
+  }
   const user = await getCurrentUser();
 
   if (!user) {
@@ -121,7 +128,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -136,7 +143,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const jobTitle = String(body.jobTitle ?? "").trim();
     const company = String(body.company ?? "").trim();
@@ -195,29 +204,31 @@ export async function POST(request: Request) {
       }
     }
 
-    const lastExperience = await prisma.experience.findFirst({
-      where: {
-        portfolioId: portfolio.id,
+    const experience = await withPortfolioContentOrder(
+      portfolio.id,
+      "experience",
+      async (tx) => {
+        const lastExperience = await tx.experience.findFirst({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "desc" },
+          select: { sortOrder: true },
+        });
+        return tx.experience.create({
+          data: {
+            portfolioId: portfolio.id,
+            jobTitle,
+            company,
+            employmentType: employmentType || null,
+            location: location || null,
+            startDate: parsedStartDate,
+            endDate: current ? null : parsedEndDate,
+            current,
+            description: description || null,
+            sortOrder: (lastExperience?.sortOrder ?? -1) + 1,
+          },
+        });
       },
-      orderBy: {
-        sortOrder: "desc",
-      },
-    });
-
-    const experience = await prisma.experience.create({
-      data: {
-        portfolioId: portfolio.id,
-        jobTitle,
-        company,
-        employmentType: employmentType || null,
-        location: location || null,
-        startDate: parsedStartDate,
-        endDate: current ? null : parsedEndDate,
-        current,
-        description: description || null,
-        sortOrder: (lastExperience?.sortOrder ?? -1) + 1,
-      },
-    });
+    );
 
     return NextResponse.json(
       {
@@ -242,7 +253,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -257,7 +268,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const jobTitle = String(body.jobTitle ?? "").trim();
@@ -380,7 +393,7 @@ export async function PUT(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -395,7 +408,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
 
     const id = String(body.id ?? "").trim();
     const direction = String(body.direction ?? "").trim();
@@ -420,14 +435,43 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const currentExperience = await prisma.experience.findFirst({
-      where: {
-        id,
-        portfolioId: portfolio.id,
-      },
-    });
+    const result = await withPortfolioContentOrder(
+      portfolio.id,
+      "experience",
+      async (tx) => {
+        const currentExperience = await tx.experience.findFirst({
+          where: { id, portfolioId: portfolio.id },
+        });
+        if (!currentExperience) return { kind: "not-found" as const };
 
-    if (!currentExperience) {
+        const neighboringExperience = await tx.experience.findFirst({
+          where: {
+            portfolioId: portfolio.id,
+            ...(direction === "up"
+              ? { sortOrder: { lt: currentExperience.sortOrder } }
+              : { sortOrder: { gt: currentExperience.sortOrder } }),
+          },
+          orderBy: { sortOrder: direction === "up" ? "desc" : "asc" },
+        });
+        if (!neighboringExperience) return { kind: "edge" as const };
+
+        await tx.experience.update({
+          where: { id: currentExperience.id },
+          data: { sortOrder: neighboringExperience.sortOrder },
+        });
+        await tx.experience.update({
+          where: { id: neighboringExperience.id },
+          data: { sortOrder: currentExperience.sortOrder },
+        });
+        const experiences = await tx.experience.findMany({
+          where: { portfolioId: portfolio.id },
+          orderBy: { sortOrder: "asc" },
+        });
+        return { kind: "updated" as const, experiences };
+      },
+    );
+
+    if (result.kind === "not-found") {
       return NextResponse.json(
         {
           success: false,
@@ -437,27 +481,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const neighboringExperience = await prisma.experience.findFirst({
-      where: {
-        portfolioId: portfolio.id,
-        ...(direction === "up"
-          ? {
-              sortOrder: {
-                lt: currentExperience.sortOrder,
-              },
-            }
-          : {
-              sortOrder: {
-                gt: currentExperience.sortOrder,
-              },
-            }),
-      },
-      orderBy: {
-        sortOrder: direction === "up" ? "desc" : "asc",
-      },
-    });
-
-    if (!neighboringExperience) {
+    if (result.kind === "edge") {
       return NextResponse.json({
         success: true,
         message:
@@ -467,38 +491,10 @@ export async function PATCH(request: Request) {
       });
     }
 
-    await prisma.$transaction([
-      prisma.experience.update({
-        where: {
-          id: currentExperience.id,
-        },
-        data: {
-          sortOrder: neighboringExperience.sortOrder,
-        },
-      }),
-      prisma.experience.update({
-        where: {
-          id: neighboringExperience.id,
-        },
-        data: {
-          sortOrder: currentExperience.sortOrder,
-        },
-      }),
-    ]);
-
-    const experiences = await prisma.experience.findMany({
-      where: {
-        portfolioId: portfolio.id,
-      },
-      orderBy: {
-        sortOrder: "asc",
-      },
-    });
-
     return NextResponse.json({
       success: true,
       message: "Experience order updated successfully.",
-      experiences,
+      experiences: result.experiences,
     });
   } catch (error) {
     console.error("Experience PATCH error:", error);
@@ -515,7 +511,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request);
+    const { portfolio, error } = await getTargetPortfolio(request, true);
 
     if (error || !portfolio) {
       return (
@@ -530,7 +526,9 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const parsedBody = await readPortfolioContentBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+    const body = parsedBody.value;
     const id = String(body.id ?? "").trim();
 
     if (!id) {

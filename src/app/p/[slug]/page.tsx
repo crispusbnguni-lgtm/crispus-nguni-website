@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { ProfessionalTemplate } from "@/components/portfolio/templates/ProfessionalTemplate";
+import { ProductPortfolioRenderer } from "@/components/portfolio/templates/ProductPortfolioRenderer";
 import {
   isValidPortfolioSlug,
+  resolveConfiguredPublicSiteBaseUrl,
+  resolvePublicPortfolioTemplate,
   resolvePublicSiteBaseUrl,
   safePortfolioBackground,
   safePortfolioImageUrl,
@@ -75,6 +77,7 @@ export default async function PublicPortfolioPage({ params }: PortfolioPageProps
     where: { slug },
     select: {
       slug: true,
+      template: true,
       name: true,
       title: true,
       bio: true,
@@ -138,6 +141,8 @@ export default async function PublicPortfolioPage({ params }: PortfolioPageProps
   if (!portfolio?.published) notFound();
 
   const resolvedBackground = safePortfolioBackground(portfolio.websiteBackground);
+  const publicTemplate = resolvePublicPortfolioTemplate(portfolio.template);
+  if (!publicTemplate) notFound();
   const backgroundImage = resolvedBackground?.kind === "image"
     ? resolvedBackground.value
     : null;
@@ -161,7 +166,7 @@ export default async function PublicPortfolioPage({ params }: PortfolioPageProps
           : {}),
       }}
     >
-      <ProfessionalTemplate portfolio={portfolio} />
+      <ProductPortfolioRenderer templateId={publicTemplate} portfolio={portfolio} publicOrigin={resolveConfiguredPublicSiteBaseUrl()} />
     </main>
   );
 }

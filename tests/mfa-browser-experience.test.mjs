@@ -10,7 +10,7 @@ registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "next/headers") return { url: data(`export async function cookies() { return { get(name) { return name === "mfa_enrollment_pending" ? { value: globalThis.__mfaEnrollmentRoute.token } : undefined; } }; }`), shortCircuit: true };
     if (specifier === "next/server") return { url: data(`export class NextResponse extends Response { constructor(body, init={}) { super(body, init); this.cookies = { set: (name, _value, options={}) => this.headers.append("set-cookie", name + "=; Path=" + (options.path ?? "/") + "; Max-Age=" + (options.maxAge ?? 0)) }; } static json(body, init={}) { return new NextResponse(JSON.stringify(body), { status: init.status ?? 200, headers: { "content-type": "application/json", ...(init.headers ?? {}) } }); } }`), shortCircuit: true };
-    if (specifier === "@/lib/mfa-security") return { url: data(`export async function beginPreAuthTotpEnrollment(...args) { globalThis.__mfaEnrollmentRoute.calls.push(["start", args[0] instanceof Request, args[1]]); return { qrCodeDataUrl: "data:image/png;base64,QR", manualSetupKey: "ABCDEFGHIJKLMNOP", expiresAt: new Date(Date.now()+300000) }; } export async function confirmPreAuthTotpEnrollment(...args) { globalThis.__mfaEnrollmentRoute.calls.push(["confirm", args[0] instanceof Request, args[1], args[2]]); return globalThis.__mfaEnrollmentRoute.result; }`), shortCircuit: true };
+    if (specifier === "@/lib/mfa-security") return { url: data(`export async function beginPreAuthTotpEnrollment(...args) { globalThis.__mfaEnrollmentRoute.calls.push(["start", args[0] instanceof Request, args[1]]); return { qrCodeDataUrl: "data:image/png;base64,QR", manualSetupKey: "ABCDEFGHIJKLMNOP", expiresAt: new Date(Date.now()+300000), authorization: { token: args[1], expiresAt: Date.now()+300000 } }; } export function setPendingMfaEnrollmentCookie(response, authorization) { response.cookies.set("mfa_enrollment_pending", authorization.token, { path: "/api/auth/mfa/enrollment", maxAge: 300 }); } export async function confirmPreAuthTotpEnrollment(...args) { globalThis.__mfaEnrollmentRoute.calls.push(["confirm", args[0] instanceof Request, args[1], args[2]]); return globalThis.__mfaEnrollmentRoute.result; }`), shortCircuit: true };
     if (specifier === "@/lib/auth-diagnostics") return { url: data("export function reportAuthOperationFailure() {}"), shortCircuit: true };
     return next(specifier, context);
   },
@@ -34,6 +34,7 @@ test("enrollment setup endpoint returns only the restricted QR and manual key wi
   assert.equal(result.qrCodeDataUrl, "data:image/png;base64,QR");
   assert.equal(result.manualSetupKey, "ABCDEFGHIJKLMNOP");
   assert.equal(JSON.stringify(result).includes(globalThis.__mfaEnrollmentRoute.token), false);
+  assert.match(response.headers.get("set-cookie") ?? "", /mfa_enrollment_pending=/i);
   assert.deepEqual(globalThis.__mfaEnrollmentRoute.calls[0], ["start", true, globalThis.__mfaEnrollmentRoute.token]);
 });
 

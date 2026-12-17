@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireApiUser, requireSameOriginApiRequest } from "@/lib/authorization";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { hasAllowedBackgroundMediaSignature } from "@/lib/background-media";
+import { readBoundedMultipart } from "@/lib/bounded-multipart";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,11 +15,10 @@ const MAX_MULTIPART_SIZE = MAX_PDF_SIZE + 64 * 1024;
 const TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf" };
 
 function response(data: unknown, status = 200) { return NextResponse.json(data, { status, headers: NO_STORE }); }
-function oversizedRequest(request: Request) {
-  const length = request.headers.get("content-length");
-  return length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_MULTIPART_SIZE);
+function declaredTooLarge(request: Request) {
+  const value = request.headers.get("content-length");
+  return value !== null && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) > MAX_MULTIPART_SIZE);
 }
-
 async function privateBucket() {
   try {
     const bucketName = process.env.WORKSPACE_PRIVATE_MEDIA_BUCKET;
@@ -47,11 +47,12 @@ export async function POST(request: Request) {
   if (originFailure) return originFailure;
   const auth = await requireApiUser();
   if (auth.response) return auth.response;
-  if (oversizedRequest(request)) return response({ success: false, message: "Files must be 15 MB or smaller." }, 413);
+  if (declaredTooLarge(request)) return response({ success: false, message: "The upload request is larger than the allowed limit." }, 413);
   const bucket = await privateBucket();
   if (!bucket) return response({ success: false, message: "Private media storage is not configured or is not private." }, 503);
-  let form: FormData;
-  try { form = await request.formData(); } catch { return response({ success: false, message: "Choose a valid image file." }, 400); }
+  const parsed = await readBoundedMultipart(request, MAX_MULTIPART_SIZE);
+  if (!parsed.ok) return response({ success: false, message: parsed.reason === "too_large" ? "The upload request is larger than the allowed limit." : "Choose a valid image file." }, parsed.reason === "too_large" ? 413 : 400);
+  const form = parsed.formData;
   const file = form.get("file");
   if (!(file instanceof File)) return response({ success: false, message: "Choose an image file." }, 400);
   const extension = TYPES[file.type];
@@ -61,17 +62,34 @@ export async function POST(request: Request) {
   const signatureValid = isPdf ? (await file.slice(0, 5).text()) === "%PDF-" : await hasAllowedBackgroundMediaSignature(file, ["image/jpeg", "image/png", "image/webp"]);
   if (!signatureValid) return response({ success: false, message: "The file contents do not match its declared type." }, 415);
   let objectKey: string | null = null;
+  let workspaceId: string | null = null;
+  let metadataCreateAttempted = false;
   try {
     const workspace = await prisma.personalWorkspace.upsert({ where: { userId: auth.user.id }, create: { userId: auth.user.id }, update: {}, select: { id: true } });
+    workspaceId = workspace.id;
     objectKey = `${workspace.id}/${randomUUID()}.${extension}`;
     const { error } = await supabaseAdmin.storage.from(bucket).upload(objectKey, await file.arrayBuffer(), { contentType: file.type, cacheControl: "3600", upsert: false });
     if (error) return response({ success: false, message: "Private upload failed. The private storage service rejected the file." }, 502);
+    metadataCreateAttempted = true;
     const asset = await prisma.workspaceMediaAsset.create({ data: { workspaceId: workspace.id, objectKey, mimeType: file.type, byteSize: file.size }, select: { id: true, mimeType: true, byteSize: true, width: true, height: true, createdAt: true } });
     return response({ success: true, asset: { ...asset, src: `/api/dashboard/workspace/media/${encodeURIComponent(asset.id)}` } }, 201);
   } catch {
-    if (objectKey) {
-      try { await supabaseAdmin.storage.from(bucket).remove([objectKey]); } catch { /* Object stays private; no key is returned to the client. */ }
+    if (objectKey && workspaceId && metadataCreateAttempted) {
+      // The create call may have committed before its response failed. A read
+      // can confirm success, but a missing row is not durable proof that a
+      // concurrent or uncertain commit cannot still appear. Preserve the
+      // private candidate for later reconciliation in either unknown case.
+      try {
+        const persisted = await prisma.workspaceMediaAsset.findFirst({
+          where: { workspaceId, objectKey },
+          select: { id: true, mimeType: true, byteSize: true, width: true, height: true, createdAt: true },
+        });
+        if (persisted) return response({ success: true, asset: { ...persisted, src: `/api/dashboard/workspace/media/${encodeURIComponent(persisted.id)}` } }, 201);
+      } catch {
+        // Preserve the object when metadata outcome cannot be read.
+      }
     }
+    if (objectKey) return response({ success: false, code: "MEDIA_UPLOAD_OUTCOME_UNKNOWN", message: "Private upload outcome could not be confirmed. Refresh the media library before retrying." }, 503);
     return response({ success: false, message: "Private upload could not be completed." }, 503);
   }
 }

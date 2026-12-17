@@ -191,6 +191,8 @@ export function MediaUploadField({
 
             {message && (
               <p
+                role={message.includes("successfully") ? "status" : "alert"}
+                aria-live={message.includes("successfully") ? "polite" : "assertive"}
                 className={`mt-3 text-xs ${
                   message.includes("successfully")
                     ? "text-[#00C98B]"

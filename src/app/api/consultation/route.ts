@@ -242,7 +242,7 @@ export async function POST(request: Request) {
     const booking = await prisma.$transaction(async (tx) => {
       // Serialize booking attempts and consultation configuration changes
       // for this portfolio using the same advisory lock.
-      await tx.$queryRaw`
+      await tx.$executeRaw`
   SELECT pg_advisory_xact_lock(hashtext(${lockKey}))
 `;
 

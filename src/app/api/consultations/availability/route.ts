@@ -90,7 +90,7 @@ async function lockPortfolio(
   tx: Prisma.TransactionClient,
   portfolioId: string,
 ) {
-  await tx.$queryRaw`
+  await tx.$executeRaw`
     SELECT pg_advisory_xact_lock(hashtext(${portfolioId}))
   `;
 }

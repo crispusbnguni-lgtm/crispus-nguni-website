@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import MediaLibrary from "./MediaLibrary";
 import WelcomePageLivePreview from "./WelcomePageLivePreview";
 import { defaultWelcomePageContent, type WelcomePageContent } from "@/lib/welcome-page";
+import { StudioGreetingControls } from "@/components/personalization/StudioGreetingControls";
 
 type MediaAsset = {
   name: string;
@@ -876,6 +877,10 @@ function moveWelcomeSection(key: WelcomeSectionKey, direction: -1 | 1) {
             </div>
 
             {textField("hero", "description", "Hero description", true)}
+            <StudioGreetingControls value={content.contextualGreetings} onChange={value => {
+              setContent(current => current ? { ...current, contextualGreetings: value } : current);
+              setIsDirty(true);
+            }} />
           </section>
 
           <section

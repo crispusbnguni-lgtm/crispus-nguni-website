@@ -22,6 +22,15 @@ end
 return tonumber(ARGV[2]) - attempts
 `;
 
+const UPDATE_ENROLLMENT_FACTOR_STATE_LUA = `
+local current = redis.call('GET', KEYS[1])
+if current ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+return 1
+`;
+
 const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
 const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
 
@@ -34,6 +43,12 @@ const store: MfaChallengeStore | null = redis
   ? {
       set: (key, value, options) => redis.set(key, value, options),
       get: (key) => redis.get<unknown>(key),
+      compareAndSet: (key, expectedValue, nextValue) =>
+        redis.eval<[string, string], number>(
+          UPDATE_ENROLLMENT_FACTOR_STATE_LUA,
+          [key],
+          [expectedValue, nextValue],
+        ),
       getdel: (key) => redis.getdel<unknown>(key),
     del: (key) => redis.del(key),
     recordFailedAttempt: async (challengeKey, attemptsKey, ttlSeconds, maxAttempts) => {
@@ -51,6 +66,7 @@ const service = createMfaChallengeService(store);
 export const createPendingMfaChallenge = service.createPendingMfaChallenge;
 export const getPendingMfaChallenge = service.getPendingMfaChallenge;
 export const consumePendingMfaChallenge = service.consumePendingMfaChallenge;
+export const updateEnrollmentFactorState = service.updateEnrollmentFactorState;
 export const recordFailedMfaAttempt = service.recordFailedMfaAttempt;
 
 export type {
