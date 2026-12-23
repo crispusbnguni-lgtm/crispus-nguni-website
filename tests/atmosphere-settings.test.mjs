@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_ATMOSPHERE, sanitizeAtmosphere } from "../src/lib/product/atmosphere.ts";
@@ -18,4 +19,11 @@ test("dashboard atmosphere survives account-local save and reload", () => {
   writeAccountAppearance(storage, "account-a", initial);
   assert.deepEqual(readAccountAppearance(storage, "account-a").dashboard.atmosphere, { scene: "studio", intensity: 0.3 });
   assert.equal(readAccountAppearance(storage, "account-b").dashboard.mode, "inherit");
+});
+
+test("disabled and zero-intensity atmospheres leave no vignette", () => {
+  const css = readFileSync(new URL("../src/components/appearance/DashboardAtmosphere.module.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-scene="none"\] \.vignette\s*\{\s*display:\s*none/);
+  assert.match(css, /\.vignette\s*\{\s*opacity:\s*var\(--atmosphere-intensity/);
+  assert.match(css, /\.lights\s*\{[^}]*opacity:\s*var\(--atmosphere-intensity/);
 });

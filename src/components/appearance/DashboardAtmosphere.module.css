@@ -11,8 +11,8 @@
 .atmosphere[data-scene="studio"] .lights {
   background: radial-gradient(ellipse at 22% 0%, #e3be84 0%, transparent 44%),
     radial-gradient(ellipse at 85% 10%, #9aafcf 0%, transparent 38%); }
-.atmosphere[data-scene="none"] .lights { display: none; }
-.vignette { background: linear-gradient(180deg, rgba(5,7,13,.12), transparent 42%, rgba(5,7,13,.36)); }
+.atmosphere[data-scene="none"] .lights, .atmosphere[data-scene="none"] .vignette { display: none; }
+.vignette { opacity: var(--atmosphere-intensity, .55); background: linear-gradient(180deg, rgba(5,7,13,.12), transparent 42%, rgba(5,7,13,.36)); }
 .imageShade { background: rgba(5,7,13,.38); }
 .atmosphere[data-motion="true"] .lights { animation: drift 28s ease-in-out infinite alternate; }
 @keyframes drift { from { transform: translate3d(-1%, 0, 0) scale(1); } to { transform: translate3d(1%, 1%, 0) scale(1.025); } }
