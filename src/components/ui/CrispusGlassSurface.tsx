@@ -27,7 +27,7 @@ export function CrispusGlassSurface({ appearance, children, className = "", styl
     "data-crispus-glass-fallback": String(mapped.fallback),
   };
   if (mapped.fallback) {
-    return <div {...dataProps} className={className} style={surfaceStyle}>{children}</div>;
+    return <div {...dataProps} className={className} style={{ ...surfaceStyle, background: "var(--surface-solid, #141e2d)", backdropFilter: "none", WebkitBackdropFilter: "none" }}>{children}</div>;
   }
   return <Glass {...dataProps} className={className} optics={mapped.optics} radius={mapped.radiusPx} style={surfaceStyle}>{children}</Glass>;
 }

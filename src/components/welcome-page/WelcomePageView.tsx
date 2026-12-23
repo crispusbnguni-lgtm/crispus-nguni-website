@@ -230,7 +230,7 @@ export default function WelcomePageView({
                   onClick={
                     preview ? (event) => event.preventDefault() : undefined
                   }
-                  href={safeWelcomePageHref(hero.secondaryLink, "/explore")}
+                  href={safeWelcomePageHref(hero.secondaryButton.trim().toLowerCase() === "explore portfolios" && hero.secondaryLink === "/about" ? "/explore" : hero.secondaryLink, "/explore")}
                   className="inline-flex"
                 >
                   <LensButton>{hero.secondaryButton}</LensButton>

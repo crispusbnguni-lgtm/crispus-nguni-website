@@ -182,17 +182,20 @@ export function resolvePublicSiteBaseUrl(
   return "http://localhost:3000";
 }
 
-/** Returns only an explicitly configured, clean public origin for share links. */
+/** Returns a clean configured public origin. Loopback is allowed only in local development. */
 export function resolveConfiguredPublicSiteBaseUrl(
   candidates: unknown[] = [process.env.NEXT_PUBLIC_APP_URL, process.env.APP_URL],
+  allowLocal = process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1",
 ): string | null {
   for (const candidate of candidates) {
     if (typeof candidate !== "string" || !candidate.trim()) continue;
     try {
       const url = new URL(candidate.trim());
-      const localDevelopment = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      const local = url.hostname === "localhost" || url.hostname.endsWith(".localhost") ||
+        /^127\./.test(url.hostname) || ["[::1]", "0.0.0.0"].includes(url.hostname);
       const cleanOrigin = url.pathname === "/" && !url.search && !url.hash && !url.username && !url.password;
-      if (cleanOrigin && (url.protocol === "https:" || (localDevelopment && url.protocol === "http:"))) return url.origin;
+      if (!cleanOrigin || (local && !allowLocal)) continue;
+      if (url.protocol === "https:" || (local && allowLocal && url.protocol === "http:")) return url.origin;
     } catch {
       // Ignore invalid or non-origin configuration and try the next source.
     }

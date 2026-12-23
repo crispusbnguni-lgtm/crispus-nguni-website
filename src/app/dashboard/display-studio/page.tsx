@@ -14,10 +14,10 @@ export default async function PersonalDisplayStudioPage() {
   return (
     <main className="min-h-screen px-4 py-8 motion-reduce:scroll-auto md:px-8">
       <div className="mx-auto w-full max-w-7xl animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
-        <PersonalAppearanceProvider accountId={user.id} scope="dashboard">
+        <div>
           <PersonalAppearanceControlPanel scope="dashboard" />
           <DisplayStudioEditor mode="personal" />
-        </PersonalAppearanceProvider>
+        </div>
         <PersonalAppearanceProvider accountId={user.id} scope="portfolio">
           <PersonalAppearanceControlPanel scope="portfolio" />
         </PersonalAppearanceProvider>
