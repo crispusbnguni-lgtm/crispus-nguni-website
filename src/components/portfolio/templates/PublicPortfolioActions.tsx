@@ -28,7 +28,7 @@ export function PublicPortfolioActions({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [message, setMessage] = useState("");
   const canShare = useSyncExternalStore(subscribeToShareCapability, getShareCapability, getServerShareCapability);
-  const shareUrl = publicOrigin ? createPublicPortfolioShareUrl(publicOrigin, slug) : null;
+  const shareUrl = createPublicPortfolioShareUrl(useSyncExternalStore(subscribeToShareCapability, () => window.location.origin, () => publicOrigin || "") || publicOrigin || "", slug);
 
   function openShare() {
     setMessage("");
