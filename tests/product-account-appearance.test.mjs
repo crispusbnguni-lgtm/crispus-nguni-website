@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   ACCOUNT_APPEARANCE_DEFAULTS,
   accountAppearanceStorageKey,
+  reconcileAccountAppearance,
   readAccountAppearance,
   readAccountAppearanceResult,
   resolveAppearanceSyncState,
@@ -71,4 +72,44 @@ test("appearance performance profiles disable decorative motion without a reduce
   assert.equal(resolveAppearanceEffects("efficient").decorativeMotion, false);
   assert.equal(resolveAppearanceEffects("essential").decorativeMotion, false);
   assert.equal(resolveAppearanceEffects("balanced", { reducedMotion: true }).transitionMs, 0);
+});
+
+const appearanceInitial = () => structuredClone(ACCOUNT_APPEARANCE_DEFAULTS);
+const appearanceChange = (value, scope, patch) => ({ ...value, [scope]: { ...value[scope], ...patch } });
+
+test("adopts another tab's changes without a local preview", () => {
+  const saved = appearanceInitial();
+  const incoming = appearanceChange(saved, "dashboard", { mode: "override", radius: 26 });
+  assert.deepEqual(reconcileAccountAppearance(saved, saved, incoming), { saved: incoming, draft: incoming, conflicts: [] });
+});
+
+test("preserves unrelated unsaved previews when another scope changes", () => {
+  const saved = appearanceInitial();
+  const draft = appearanceChange(saved, "dashboard", { mode: "override", radius: 26 });
+  const incoming = appearanceChange(saved, "portfolio", { mode: "override", radius: 28 });
+  const result = reconcileAccountAppearance(saved, draft, incoming);
+  assert.deepEqual(result.draft.dashboard, draft.dashboard);
+  assert.deepEqual(result.draft.portfolio, incoming.portfolio);
+  assert.deepEqual(result.conflicts, []);
+});
+
+test("retains divergent previews and reports conflicts until resolved", () => {
+  const saved = appearanceInitial();
+  const draft = appearanceChange(saved, "dashboard", { mode: "override", radius: 26 });
+  const incoming = appearanceChange(saved, "dashboard", { mode: "override", radius: 28 });
+  const result = reconcileAccountAppearance(saved, draft, incoming);
+  assert.deepEqual(result.conflicts, ["dashboard"]);
+  assert.equal(result.draft.dashboard.radius, 26);
+  assert.equal(result.saved.dashboard.radius, 28);
+  assert.deepEqual(reconcileAccountAppearance(result.saved, result.draft, incoming, result.conflicts).conflicts, ["dashboard"]);
+});
+
+test("matching edits and cleared storage are reconciled safely", () => {
+  const saved = appearanceInitial();
+  const updated = appearanceChange(saved, "dashboard", { mode: "override", radius: 26 });
+  assert.deepEqual(reconcileAccountAppearance(saved, updated, updated).conflicts, []);
+  const draft = appearanceChange(updated, "dashboard", { radius: 28 });
+  const result = reconcileAccountAppearance(updated, draft, saved);
+  assert.equal(result.draft.dashboard.radius, 28);
+  assert.deepEqual(result.conflicts, ["dashboard"]);
 });
