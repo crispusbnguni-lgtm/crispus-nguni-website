@@ -320,7 +320,7 @@ export function PersonalAppearanceControlPanel({ scope, defaultOpen = false }: {
       </div>
       <section aria-labelledby={`${scope}-v2-title`} className="mt-5 rounded-xl border border-white/10 bg-black/10 p-3 sm:p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><h3 id={`${scope}-v2-title`} className="text-sm font-semibold text-white/85">Version 2 surface controls</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-white/50">These controls affect this resolved preview and the opted-in Display Studio glass preview. Other surfaces remain on their current rendering until separately integrated. Changes remain a draft until applied on this device.</p></div>
+          <div><h3 id={`${scope}-v2-title`} className="text-sm font-semibold text-white/85">Version 2 surface controls</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-white/50">These controls affect the resolved preview and glass surfaces in this appearance scope. Surfaces with custom optics retain their own rendering. Changes remain a draft until applied on this device.</p></div>
           <button type="button" disabled={!loaded} onClick={previewOceanGlass} className="min-h-10 rounded-full border border-cyan-200/25 bg-cyan-100/10 px-4 text-xs font-semibold text-cyan-50 hover:bg-cyan-100/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-40">Preview Ocean Glass v2</button>
         </div>
         <fieldset disabled={!loaded || !v2Enabled} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
