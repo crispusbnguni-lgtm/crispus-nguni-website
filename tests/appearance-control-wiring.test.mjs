@@ -28,3 +28,17 @@ test("unavailable account-local storage is surfaced instead of silently treated 
   assert.match(provider, /result\.storageAvailable \? "" : "Browser storage is unavailable/);
   assert.match(accountAppearance, /storageAvailable: false/);
 });
+
+test("scoped glass uses Display Studio v2 settings by default and permits custom optics", async () => {
+  const lens = await readFile(new URL("../src/components/ui/LensGlass.tsx", import.meta.url), "utf8");
+  assert.ok(lens.includes("useResolvedAppearance = true"));
+  assert.ok(lens.includes('appearanceScope?.resolvedAppearance.compatibility.mode === "version2"'));
+  assert.ok(lens.includes("!refract &&") && lens.includes("!behind &&") && lens.includes("!optics"));
+});
+
+test("appearance changes reach nested providers in the same tab", () => {
+  assert.ok(provider.includes('addEventListener("crispus-appearance-changed", onAppearanceChanged)'));
+  assert.ok(provider.includes('removeEventListener("crispus-appearance-changed", onAppearanceChanged)'));
+  assert.ok(provider.includes('new CustomEvent("crispus-appearance-changed", { detail: accountId })'));
+  assert.ok(provider.includes("reconcileAccountAppearance(current.saved, current.draft, result.preferences, current.conflicts)"));
+});
