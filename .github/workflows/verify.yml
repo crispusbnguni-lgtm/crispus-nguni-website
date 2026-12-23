@@ -35,4 +35,7 @@ jobs:
         if: always() && steps.install.outcome == 'success'
         env:
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
-        run: npm run build
+        shell: bash
+        run: |
+          export AUTH_SECRET="$(openssl rand -hex 32)"
+          npm run build
