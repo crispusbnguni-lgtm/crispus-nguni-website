@@ -9,6 +9,8 @@ datasource db {
 }
 
 model User {
+  greetingPreferences           Json?
+  greetingPreferencesRevision   Int                      @default(0)
   id                            String                   @id @default(cuid())
   name                          String?
   email                         String?                  @unique

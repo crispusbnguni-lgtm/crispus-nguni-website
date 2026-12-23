@@ -6,16 +6,15 @@ import { motion, useReducedMotion } from "motion/react";
 import { useReader } from "@/components/ui/ReaderProvider";
 import { LensGlass } from "@/components/ui/LensGlass";
 import { usePersonalAppearanceScope } from "@/components/appearance/PersonalAppearanceProvider";
-import { contextualAtmosphere, defaultGreetingPreferences, greetingPreferenceStorageKey, isExamFocusActive, resolveContextualGreeting, validTimezone, type GreetingBand, type GreetingPreferences, type VerifiedOccasion } from "@/lib/contextual-personalization";
+import { contextualAtmosphere, defaultGreetingPreferences, isExamFocusActive, resolveContextualGreeting, validTimezone, type GreetingBand, type GreetingPreferences, type VerifiedOccasion } from "@/lib/contextual-personalization";
 import { calendarGreetingKinds, configuredGreetingOccasions } from "@/lib/contextual-calendar-occasions";
 import { calendarGreetingOccasions } from "@/lib/contextual-calendar-occasions";
 import type { WorkspaceCalendarEvent } from "@/lib/personal-workspace-calendar-core";
 import type { WelcomePageContent } from "@/lib/welcome-page";
 import { supportedPersonalizationLocale, type PersonalizationKey, type PersonalizationLocale } from "@/lib/personalization-locales";
-import { writePersonalizationLocaleCookie } from "@/lib/personalization-locale-cookie";
 import { usePersonalizationText } from "./usePersonalizationText";
 import { GreetingMessageLibrary } from "./GreetingMessageLibrary";
-import { readGreetingMessageOverrides } from "@/lib/greeting-message-library";
+import { useGreeting, persistGreeting, syncNotice } from "./useGreetingPreferences";
 type StudioSettings = WelcomePageContent["contextualGreetings"];
 
 const bands: GreetingBand[] = ["night", "morning", "afternoon", "evening", "late"];
@@ -30,35 +29,6 @@ const sourceSelections: Array<{ kind: NonNullable<GreetingPreferences["enabledKi
   { kind: "appointment", label: "sourceAppointments" },
 ];
 const defaults: GreetingPreferences = { ...defaultGreetingPreferences, automatic: true };
-const key = greetingPreferenceStorageKey;
-function read(id: string): GreetingPreferences {
-  try {
-    const raw = JSON.parse(localStorage.getItem(key(id)) || "null");
-    if (!raw || typeof raw !== "object") return { ...defaults };
-    return { automatic: typeof raw.automatic === "boolean" ? raw.automatic : true, locale: supportedPersonalizationLocale(typeof raw.locale === "string" ? raw.locale : undefined),
-      useName: raw.useName !== false, atmosphere: typeof raw.atmosphere === "boolean" ? raw.atmosphere : undefined, examFocus: raw.examFocus === true,
-      timezone: validTimezone(typeof raw.timezone === "string" ? raw.timezone : undefined),
-      override: typeof raw.override === "string" ? raw.override.slice(0, 120) : "",
-      messages: Object.fromEntries(bands.filter(b => typeof raw.messages?.[b] === "string").map(b => [b, raw.messages[b].slice(0, 120)])),
-      occasionMessages: readGreetingMessageOverrides(raw.occasionMessages),
-      enabledEvents: Array.isArray(raw.enabledEvents) ? raw.enabledEvents.filter((v: unknown) => typeof v === "string") : [],
-      enabledKinds: Array.isArray(raw.enabledKinds) ? calendarGreetingKinds.filter(k => raw.enabledKinds.includes(k)) : [],
-      configuredOccasions: Array.isArray(raw.configuredOccasions) ? raw.configuredOccasions.filter((o: Record<string, unknown>) => o && typeof o.id === "string" && typeof o.date === "string" && typeof o.message === "string" && typeof o.enabled === "boolean" && ["birthday", "anniversary", "holiday", "custom", "achievement", "appointment", "rest"].includes(String(o.kind))).slice(0, 50) : [] };
-  } catch { return { ...defaults }; }
-}
-function useGreeting(id: string) {
-  const [state, setState] = useState<{ id: string; prefs: GreetingPreferences; now: Date; zone?: string } | null>(null);
-  useEffect(() => {
-    const refresh = () => setState({ id, prefs: read(id), now: new Date(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-    refresh();
-    const timer = window.setInterval(refresh, 15000);
-    window.addEventListener("crispus-greetings-changed", refresh);
-    window.addEventListener("storage", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { clearInterval(timer); window.removeEventListener("crispus-greetings-changed", refresh); window.removeEventListener("storage", refresh); document.removeEventListener("visibilitychange", refresh); };
-  }, [id]);
-  return state?.id === id ? state : null;
-}
 export function useAccountGreetingPreferences(id: string) { return useGreeting(id)?.prefs; }
 function useContextOccasions(accountId: string, sources: string, now?: Date, timezone?: string) {
   const [state, setState] = useState<{ id: string; sources: string; events: WorkspaceCalendarEvent[]; unavailable: string[]; status: "ready" | "error" } | null>(null);
@@ -107,17 +77,18 @@ export function DashboardAtmosphereStudio({ accountId, savedTimezone, studio, in
   const t = usePersonalizationText(locale);
   const [draft, setDraft] = useState<"inherit" | "on" | "off" | null>(null);
   const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   const choice = draft ?? (state?.prefs.atmosphere === true ? "on" : state?.prefs.atmosphere === false ? "off" : "inherit");
   const enabled = choice === "inherit" ? studio?.atmosphere ?? false : choice === "on";
-  const save = () => {
-    try {
-      const prefs = read(accountId);
-      if (choice === "inherit") delete prefs.atmosphere;
-      else prefs.atmosphere = choice === "on";
-      localStorage.setItem(key(accountId), JSON.stringify(prefs));
-      setDraft(null); setNotice(t("saved"));
-      window.dispatchEvent(new Event("crispus-greetings-changed"));
-    } catch { setNotice(t("atmosphereSaveError")); }
+  const save = async () => {
+    if (state?.revision == null || saving) return;
+    const prefs = { ...state.prefs };
+    if (choice === "inherit") delete prefs.atmosphere;
+    else prefs.atmosphere = choice === "on";
+    setSaving(true);
+    const result = await persistGreeting(accountId, state.revision, prefs);
+    setSaving(false); setNotice(syncNotice(result, locale, t("saved")));
+    if (result === "saved") setDraft(null);
   };
   return <section lang={locale} className="space-y-4">
     <h2 className="text-xl font-semibold">{t("dashboardAtmosphere")}</h2>
@@ -131,10 +102,11 @@ export function DashboardAtmosphereStudio({ accountId, savedTimezone, studio, in
         <option value="inherit">{t("studioDefault")}</option><option value="on">{t("on")}</option><option value="off">{t("off")}</option>
       </select>
     </label>
-    <div className="flex gap-3"><button type="button" disabled={!state || draft === null} onClick={save} className="rounded-full border border-current/25 px-4 py-2 disabled:opacity-50">{t("apply")}</button>
+    <div className="flex gap-3"><button type="button" disabled={state?.revision == null || saving || draft === null} onClick={save} className="rounded-full border border-current/25 px-4 py-2 disabled:opacity-50">{t("apply")}</button>
       <button type="button" onClick={() => { setDraft(null); setNotice(""); }} className="rounded-full border border-current/25 px-4 py-2">{t("cancel")}</button></div>
     <p role="status" className="text-sm">{notice}</p>
-    <p className="text-xs text-[var(--text-muted)]">{t("atmosphereLocal")}</p>
+    <p className="text-xs text-[var(--text-muted)]">{locale === "sw" ? "Hifadhi mapendeleo kwenye akaunti yako." : "Apply saves this preference to your account across devices."}</p>
+    {state?.sync === "unavailable" && <button type="button" onClick={() => window.dispatchEvent(new Event("crispus-greetings-changed"))}>{locale === "sw" ? "Jaribu tena" : "Retry connection"}</button>}
   </section>;
 }
 export function ContextualGreeting({ accountId, name, savedTimezone, studio, occasions = [], initialLocale = "en", browserLocale = initialLocale }: { accountId: string; name?: string | null; savedTimezone?: string | null; studio?: StudioSettings; occasions?: VerifiedOccasion[]; initialLocale?: PersonalizationLocale; browserLocale?: PersonalizationLocale }) {
@@ -167,6 +139,7 @@ export function GreetingSettings({ accountId, name, savedTimezone, studio, occas
   const state = useGreeting(accountId);
   const [draft, setDraft] = useState<GreetingPreferences | null>(null);
   const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   const [occasionDate, setOccasionDate] = useState("");
   const [occasionMessage, setOccasionMessage] = useState("");
   const [restStart, setRestStart] = useState("");
@@ -174,10 +147,13 @@ export function GreetingSettings({ accountId, name, savedTimezone, studio, occas
   const [occasionKind, setOccasionKind] = useState<"birthday" | "anniversary" | "holiday" | "custom" | "achievement" | "appointment" | "rest">("custom");
   const locale = draft ? draft.locale ?? browserLocale : state ? state.prefs.locale ?? browserLocale : initialLocale;
   const t = usePersonalizationText(locale);
-  const save = (prefs: GreetingPreferences) => {
+  const save = async (prefs: GreetingPreferences) => {
     if (prefs.timezone && !validTimezone(prefs.timezone)) { setNotice(t("invalidTimezone")); return; }
-    try { localStorage.setItem(key(accountId), JSON.stringify(prefs)); writePersonalizationLocaleCookie(accountId, prefs.locale); setDraft(null); setNotice(t("saved")); window.dispatchEvent(new Event("crispus-greetings-changed")); }
-    catch { setNotice(t("storageError")); }
+    if (state?.revision == null || saving) return;
+    setSaving(true);
+    const result = await persistGreeting(accountId, state.revision, prefs);
+    setSaving(false); setNotice(syncNotice(result, locale, t("saved")));
+    if (result === "saved") setDraft(null);
   };
   const prefs = draft ?? state?.prefs ?? defaults;
   const update = (patch: Partial<GreetingPreferences>) => setDraft({ ...prefs, ...patch });
@@ -218,7 +194,8 @@ export function GreetingSettings({ accountId, name, savedTimezone, studio, occas
       }}>{t("addOccasion")}</button>
       {(prefs.configuredOccasions ?? []).map(o => <label className="block" key={o.id}><input type="checkbox" checked={o.enabled} onChange={e => update({ configuredOccasions: prefs.configuredOccasions?.map(item => item.id === o.id ? { ...item, enabled: e.target.checked } : item) })} /> {o.date} · {o.message}</label>)}
     </fieldset>
-    <div className="mt-3 flex gap-3"><button type="button" onClick={() => save(prefs)}>{t("apply")}</button><button type="button" onClick={() => { setDraft(null); save({ ...defaults }); }}>{t("reset")}</button><button type="button" onClick={() => setDraft(null)}>{t("cancel")}</button></div>
-    <p role="status">{notice}</p><p className="opacity-70">{t("localOnly")} {t("dismissalHelp")}</p>
+    <div className="mt-3 flex gap-3"><button type="button" disabled={state?.revision == null || saving} onClick={() => void save(prefs)}>{t("apply")}</button><button type="button" disabled={state?.revision == null || saving} onClick={() => void save({ ...defaults })}>{t("reset")}</button><button type="button" onClick={() => setDraft(null)}>{t("cancel")}</button></div>
+    <p role="status">{notice}</p><p className="opacity-70">{locale === "sw" ? "Mapendeleo yanahifadhiwa kwenye akaunti yako." : "Preferences are saved to your account across devices."} {t("dismissalHelp")}</p>
+    {state?.sync === "unavailable" && <button type="button" onClick={() => window.dispatchEvent(new Event("crispus-greetings-changed"))}>{locale === "sw" ? "Jaribu tena" : "Retry connection"}</button>}
   </details>;
 }
