@@ -61,25 +61,32 @@ function useGreeting(id: string) {
 }
 export function useAccountGreetingPreferences(id: string) { return useGreeting(id)?.prefs; }
 function useContextOccasions(accountId: string, sources: string, now?: Date, timezone?: string) {
-  const [state, setState] = useState<{ id: string; sources: string; events: WorkspaceCalendarEvent[] } | null>(null);
+  const [state, setState] = useState<{ id: string; sources: string; events: WorkspaceCalendarEvent[]; unavailable: string[]; status: "ready" | "error" } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!sources) return;
     const controller = new AbortController();
+    let loading = false;
     const load = async () => {
+      if (loading) return;
+      loading = true;
       try {
-        const response = await fetch(`/api/dashboard/workspace/intelligence/context-events?sources=${encodeURIComponent(sources)}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal });
-        const result = await response.json() as { success?: boolean; events?: WorkspaceCalendarEvent[] };
-        if (!controller.signal.aborted) setState({ id: accountId, sources, events: response.ok && result.success && Array.isArray(result.events) ? result.events : [] });
+        const response = await fetch("/api/dashboard/workspace/intelligence/context-events?sources=" + encodeURIComponent(sources), { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+        const result = await response.json() as { success?: boolean; events?: WorkspaceCalendarEvent[]; unavailableSources?: unknown };
+        if (!response.ok || !result.success || !Array.isArray(result.events)) throw new Error("Context unavailable");
+        const unavailable = Array.isArray(result.unavailableSources) ? result.unavailableSources.filter((source): source is string => typeof source === "string") : [];
+        if (!controller.signal.aborted) setState({ id: accountId, sources, events: result.events, unavailable, status: "ready" });
       } catch {
-        if (!controller.signal.aborted) setState({ id: accountId, sources, events: [] });
-      }
+        if (!controller.signal.aborted) setState({ id: accountId, sources, events: [], unavailable: [], status: "error" });
+      } finally { loading = false; }
     };
     void load();
     const timer = window.setInterval(load, 60_000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [accountId, sources]);
+  }, [accountId, sources, attempt]);
+  const retry = () => { setState(null); setAttempt(value => value + 1); };
   return sources && now && state?.id === accountId && state.sources === sources
-    ? { events: state.events.map(event => ({ ...event, timezone: timezone ?? event.timezone })), now }
+    ? { events: state.events.map(event => ({ ...event, timezone: timezone ?? event.timezone })), now, status: state.status, unavailable: state.unavailable, retry }
     : null;
 }
 export function GreetingAtmosphere({ accountId, savedTimezone, studio, previewEnabled }: { accountId: string; savedTimezone?: string | null; studio?: StudioSettings; previewEnabled?: boolean }) {
@@ -154,7 +161,7 @@ export function ContextualGreeting({ accountId, name, savedTimezone, studio, occ
   const allowTint = !reader.preferences.reduceTransparency && !reader.preferences.highContrast && !appearance?.reduceTransparency && !appearance?.highContrast;
   const examFocus = allowTint && isExamFocusActive(state.prefs.examFocus, result.event);
   const contextAtmosphere = allowTint ? contextualAtmosphere(state.prefs.atmosphere ?? studio?.atmosphere, result.event) : undefined;
-  return <span lang={locale} data-exam-focus={examFocus ? "true" : undefined} data-context-atmosphere={contextAtmosphere}>{result.message}.{result.atmosphere && <span aria-hidden="true" className="ml-2 inline-block rounded-full border border-current/20 px-2 py-1 align-middle text-xs font-medium tracking-normal motion-reduce:transition-none" style={{ background: `color-mix(in srgb, currentColor ${result.atmosphere === "morning" ? 9 : 5}%, transparent)` }}>{t(`bandLabel.${result.atmosphere}`)}</span>}{result.event && <span className="mt-2 block text-sm font-normal tracking-normal text-[var(--text-muted)]">{result.event.kind === "exam-preparation" || result.event.kind === "exam-day" ? <Link className="underline underline-offset-4 focus-visible:outline-2" href="/dashboard/workspace/academics">{t("review")}</Link> : t("enabledOccasions")}</span>}</span>;
+  return <span lang={locale} data-exam-focus={examFocus ? "true" : undefined} data-context-atmosphere={contextAtmosphere}>{result.message}{/[.!?…]$/.test(result.message.trim()) ? "" : "."}{result.atmosphere && <span aria-hidden="true" className="ml-2 inline-block rounded-full border border-current/20 px-2 py-1 align-middle text-xs font-medium tracking-normal motion-reduce:transition-none" style={{ background: `color-mix(in srgb, currentColor ${result.atmosphere === "morning" ? 9 : 5}%, transparent)` }}>{t(`bandLabel.${result.atmosphere}`)}</span>}{result.event && <span className="mt-2 block text-sm font-normal tracking-normal text-[var(--text-muted)]">{result.event.kind === "exam-preparation" || result.event.kind === "exam-day" ? <Link className="underline underline-offset-4 focus-visible:outline-2" href="/dashboard/workspace/academics">{t("review")}</Link> : t("enabledOccasions")}</span>}{context && (context.status === "error" || context.unavailable.length > 0) && <span role="status" className="mt-2 block text-sm font-normal tracking-normal text-[var(--text-muted)]">{context.status === "error" ? (locale === "sw" ? "Vyanzo vya salamu havikuweza kupakiwa." : "Greeting sources could not be loaded.") : (locale === "sw" ? "Baadhi ya vyanzo vya salamu vimezimwa." : "Some selected greeting sources are turned off.")} {context.status === "error" ? <button type="button" onClick={context.retry} className="underline underline-offset-4">{locale === "sw" ? "Jaribu tena" : "Retry"}</button> : <Link href="/dashboard#greeting-preferences" className="underline underline-offset-4">{locale === "sw" ? "Kagua mapendeleo" : "Review preferences"}</Link>}</span>}</span>;
 }
 export function GreetingSettings({ accountId, name, savedTimezone, studio, occasions = [], initialLocale = "en", browserLocale = initialLocale }: { accountId: string; name?: string | null; savedTimezone?: string | null; studio?: StudioSettings; occasions?: VerifiedOccasion[]; initialLocale?: PersonalizationLocale; browserLocale?: PersonalizationLocale }) {
   const state = useGreeting(accountId);
