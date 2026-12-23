@@ -7,7 +7,7 @@ import { CrispusGlassSurface } from "@/components/ui/CrispusGlassSurface";
 import { APPEARANCE_PRESETS, resolveAppearanceEffects, type AppearancePresetId, type PerformanceProfile } from "@/lib/product/appearance";
 import { createLegacyAppearanceLayer, OCEAN_GLASS_REFERENCE_V2, type AppearanceConfigurationV2, type AppearanceLayerInput, type ResolvedAppearanceConfiguration } from "@/lib/product/appearance-contract";
 import { resolveAppearance } from "@/lib/product/appearance-resolver";
-import { ACCOUNT_APPEARANCE_DEFAULTS, accountAppearanceStorageKey, readAccountAppearanceResult, resolveAppearanceSyncState, writeAccountAppearance, type AccountAppearancePreferences, type AppearanceOverride, type AppearanceScope, type AppearanceSyncState } from "@/lib/product/account-appearance";
+import { ACCOUNT_APPEARANCE_DEFAULTS, accountAppearanceStorageKey, readAccountAppearanceResult, reconcileAccountAppearance, resolveAppearanceSyncState, writeAccountAppearance, type AccountAppearancePreferences, type AppearanceOverride, type AppearanceScope, type AppearanceSyncState } from "@/lib/product/account-appearance";
 import { isAppearanceAccountContextCurrent, LEGACY_READER_PREFERENCES_STORAGE_KEY, prepareLegacyAppearanceImport, type LegacyAppearanceImport } from "@/lib/product/appearance-preference-state";
 import { legacyRefractionStrength } from "@/lib/product/appearance-glass-adapter";
 import { DEFAULT_DISPLAY_STUDIO_PREFERENCES } from "@/lib/display-studio-preferences";
@@ -16,7 +16,7 @@ import styles from "./PersonalAppearanceProvider.module.css";
 
 type GlobalDefaults = typeof DEFAULT_DISPLAY_STUDIO_PREFERENCES;
 type ScopeValue = { presetId: AppearancePresetId; glass: { glass: number; frost: number; transparency: number; reflection: number; depth: number }; reduceTransparency: boolean; radius: number | null; resolvedAppearance: ResolvedAppearanceConfiguration; highContrast: boolean; atmosphere: AtmosphereSettings; atmosphereMotion: boolean };
-type ControlValue = { override: AppearanceOverride; globalState: "loading" | "available" | "unavailable"; dirty: boolean; syncState: AppearanceSyncState; storageError: string; feedback: string; loaded: boolean; onUpdate: (patch: Partial<AppearanceOverride>) => void; onApply: () => void; onCancel: () => void; onReset: () => void };
+type ControlValue = { override: AppearanceOverride; globalState: "loading" | "available" | "unavailable"; dirty: boolean; conflict: boolean; syncState: AppearanceSyncState; storageError: string; feedback: string; loaded: boolean; onUpdate: (patch: Partial<AppearanceOverride>) => void; onApply: () => void; onCancel: () => void; onReset: () => void; onResolveConflict: (keepDraft: boolean) => void };
 const AppearanceScopeContext = createContext<ScopeValue | null>(null);
 const AppearanceControlContext = createContext<ControlValue | null>(null);
 export function usePersonalAppearanceScope() { return useContext(AppearanceScopeContext); }
@@ -27,8 +27,8 @@ const fontStack = (font: AppearanceOverride["typography"], legacy: GlobalDefault
 
 export function PersonalAppearanceProvider({ accountId, scope, children }: { accountId: string; scope: AppearanceScope; children: ReactNode }) {
   const { globalDefaultsPreferences: globalDefaults, globalDefaultsStatus: globalState } = useReader();
-  const [saved, setSaved] = useState<AccountAppearancePreferences>(ACCOUNT_APPEARANCE_DEFAULTS);
-  const [draft, setDraft] = useState<AccountAppearancePreferences>(ACCOUNT_APPEARANCE_DEFAULTS);
+  const [appearanceState, setAppearanceState] = useState<{ saved: AccountAppearancePreferences; draft: AccountAppearancePreferences; conflicts: AppearanceScope[] }>({ saved: ACCOUNT_APPEARANCE_DEFAULTS, draft: ACCOUNT_APPEARANCE_DEFAULTS, conflicts: [] });
+  const { saved, draft } = appearanceState;
   const [loaded, setLoaded] = useState(false);
   const [storageError, setStorageError] = useState("");
   const [loadedAccountId, setLoadedAccountId] = useState("");
@@ -42,12 +42,27 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
       try {
         accountAppearanceStorageKey(accountId);
         const result = readAccountAppearanceResult(window.localStorage, accountId);
-        if (active) { setSaved(result.preferences); setDraft(result.preferences); setStorageError(result.storageAvailable ? "" : "Browser storage is unavailable. Changes can be previewed but not kept for this account on this device."); setFeedback(""); setLoaded(true); setLoadedAccountId(accountId); }
+        if (active) { setAppearanceState({ saved: result.preferences, draft: result.preferences, conflicts: [] }); setStorageError(result.storageAvailable ? "" : "Browser storage is unavailable. Changes can be previewed but not kept for this account on this device."); setFeedback(""); setLoaded(true); setLoadedAccountId(accountId); }
       } catch {
-        if (active) { setSaved(ACCOUNT_APPEARANCE_DEFAULTS); setDraft(ACCOUNT_APPEARANCE_DEFAULTS); setStorageError("Browser storage is unavailable. Changes can be previewed but not kept for this account on this device."); setFeedback(""); setLoaded(true); setLoadedAccountId(accountId); }
+        if (active) { setAppearanceState({ saved: ACCOUNT_APPEARANCE_DEFAULTS, draft: ACCOUNT_APPEARANCE_DEFAULTS, conflicts: [] }); setStorageError("Browser storage is unavailable. Changes can be previewed but not kept for this account on this device."); setFeedback(""); setLoaded(true); setLoadedAccountId(accountId); }
       }
     });
     return () => { active = false; };
+  }, [accountId]);
+
+  useEffect(() => {
+    const key = accountAppearanceStorageKey(accountId);
+    function onStorage(event: StorageEvent) {
+      if (event.key !== key && event.key !== null) return;
+      try {
+        if (event.storageArea !== window.localStorage) return;
+        const result = readAccountAppearanceResult(window.localStorage, accountId);
+        if (!result.storageAvailable) { setStorageError("Browser storage is unavailable."); return; }
+        setAppearanceState((current) => reconcileAccountAppearance(current.saved, current.draft, result.preferences, current.conflicts));
+      } catch { setStorageError("Could not read the appearance change from another tab."); }
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [accountId]);
 
   useEffect(() => {
@@ -88,7 +103,8 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
     radius: inherited ? null : override.radius,
   };
   const dirty = JSON.stringify(activeDraft[scope]) !== JSON.stringify(activeSaved[scope]);
-  const syncState: AppearanceSyncState = resolveAppearanceSyncState(dirty);
+  const conflict = loadedForAccount && appearanceState.conflicts.includes(scope);
+  const syncState: AppearanceSyncState = conflict ? { kind: "conflict", message: "This appearance changed in another tab." } : resolveAppearanceSyncState(dirty);
   const resolvedAppearance = useMemo(() => {
     const layer = createLegacyAppearanceLayer({
       source: dirty ? "preview" : override.mode === "override" ? "account" : "global",
@@ -134,31 +150,43 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
 
   function updateScope(patch: Partial<AppearanceOverride>) {
     if (!loadedForAccount) return;
-    setDraft((current) => ({ ...current, [scope]: { ...current[scope], ...patch } }));
+    setAppearanceState((current) => ({ ...current, draft: { ...current.draft, [scope]: { ...current.draft[scope], ...patch } } }));
     setFeedback("");
   }
   function applyLocal() {
     if (!loadedForAccount) return;
     try {
-      const latest = readAccountAppearanceResult(window.localStorage, accountId).preferences;
-      const next = writeAccountAppearance(window.localStorage, accountId, { ...latest, [scope]: activeDraft[scope] });
-      setSaved(next); setDraft(next); setStorageError(""); setFeedback("Applied to this account on this device. This preference is not synchronized to the account server.");
+      const latest = readAccountAppearanceResult(window.localStorage, accountId);
+      if (!latest.storageAvailable) throw new Error("Storage unavailable");
+      const rebased = reconcileAccountAppearance(activeSaved, activeDraft, latest.preferences, appearanceState.conflicts);
+      if (rebased.conflicts.includes(scope)) {
+        setAppearanceState(rebased); setFeedback("This context changed in another tab. Choose which version to keep before applying."); return;
+      }
+      const next = writeAccountAppearance(window.localStorage, accountId, { ...latest.preferences, [scope]: rebased.draft[scope] });
+      setAppearanceState(reconcileAccountAppearance(next, rebased.draft, next, rebased.conflicts));
+      setStorageError(""); setFeedback("Applied to this account on this device. This preference is not synchronized to the account server.");
     } catch {
       setStorageError("Could not save this browser-local appearance preference. The current preview remains active until this page closes.");
     }
   }
   function cancelDraft() {
     if (!loadedForAccount) return;
-    setDraft((current) => ({ ...current, [scope]: activeSaved[scope] }));
+    setAppearanceState((current) => ({ ...current, draft: { ...current.draft, [scope]: current.saved[scope] }, conflicts: current.conflicts.filter((item) => item !== scope) }));
     setFeedback("Unsaved preview cancelled. The previously applied local appearance is active.");
   }
+  function resolveConflict(keepDraft: boolean) {
+    if (!loadedForAccount) return;
+    setAppearanceState((current) => ({ ...current, draft: keepDraft ? current.draft : { ...current.draft, [scope]: current.saved[scope] }, conflicts: current.conflicts.filter((item) => item !== scope) }));
+    setFeedback(keepDraft ? "Your preview is retained. Apply to save it over the latest local value." : "The latest local appearance has been loaded.");
+  }
+
   function resetInherited() {
     if (!loadedForAccount) return;
     updateScope({ ...ACCOUNT_APPEARANCE_DEFAULTS[scope], mode: "inherit" });
     setFeedback("Preview reset to inherited defaults. Apply to keep this local scope setting.");
   }
 
-  const controls: ControlValue = { override, globalState, dirty, syncState, storageError: loadedForAccount ? storageError : "", feedback: loadedForAccount ? feedback : "", loaded: loadedForAccount, onUpdate: updateScope, onApply: applyLocal, onCancel: cancelDraft, onReset: resetInherited };
+  const controls: ControlValue = { override, globalState, dirty, conflict, syncState, storageError: loadedForAccount ? storageError : "", feedback: loadedForAccount ? feedback : "", loaded: loadedForAccount, onUpdate: updateScope, onApply: applyLocal, onCancel: cancelDraft, onReset: resetInherited, onResolveConflict: resolveConflict };
 
   return <AppearanceControlContext.Provider value={controls}>
     <AppearanceScopeContext.Provider value={scopeValue}>
@@ -175,7 +203,7 @@ export function PersonalAppearanceControlPanel({ scope }: { scope: AppearanceSco
   const controls = useContext(AppearanceControlContext);
   if (!controls) throw new Error("PersonalAppearanceControlPanel must be rendered inside PersonalAppearanceProvider.");
   const appearance = useContext(AppearanceScopeContext);
-  const { override, globalState, dirty, syncState, storageError, feedback, loaded, onUpdate, onApply, onCancel, onReset } = controls;
+  const { override, globalState, dirty, conflict, syncState, storageError, feedback, loaded, onUpdate, onApply, onCancel, onReset, onResolveConflict } = controls;
   const [preparedImport, setPreparedImport] = useState<LegacyAppearanceImport | null>(null);
   const v2 = override.appearanceV2;
   const v2Enabled = v2?.compatibility?.mode === "version2";
@@ -310,7 +338,14 @@ export function PersonalAppearanceControlPanel({ scope }: { scope: AppearanceSco
       </section>
       <p className="mt-3 text-xs text-white/45">Global defaults: {globalState === "available" ? "loaded from Display Studio" : globalState === "loading" ? "loading" : "unavailable; using built-in defaults"}. Preference state: {loaded ? syncState.kind.replaceAll("-", " ") : "loading local scope"}.</p>
       {storageError && <p role="alert" className="mt-2 text-xs text-rose-100">{storageError}</p>}{feedback && <p role="status" className="mt-2 text-xs text-emerald-100">{feedback}</p>}
-      <div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={onApply} disabled={!loaded || !dirty} className="min-h-10 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-black disabled:opacity-40">Apply on this device</button><button type="button" onClick={onCancel} disabled={!loaded || !dirty} className="min-h-10 rounded-full border border-white/15 px-4 text-xs text-white/65 disabled:opacity-40">Cancel preview</button><button type="button" onClick={onReset} disabled={!loaded || override.mode === "inherit"} className="min-h-10 rounded-full border border-white/15 px-4 text-xs text-white/65 disabled:opacity-40">Reset this context</button></div>
+      {conflict && <div role="alert" className="mt-3 rounded-xl border border-amber-300/40 p-3 text-sm text-amber-100">
+        <p>This appearance was changed in another tab. Choose which preview to keep.</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" onClick={() => onResolveConflict(false)} className="min-h-10 rounded-full border border-current px-3 text-xs">Load latest</button>
+          <button type="button" onClick={() => onResolveConflict(true)} className="min-h-10 rounded-full border border-current px-3 text-xs">Keep my preview</button>
+        </div>
+      </div>}
+      <div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={onApply} disabled={!loaded || !dirty || conflict} className="min-h-10 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-black disabled:opacity-40">Apply on this device</button><button type="button" onClick={onCancel} disabled={!loaded || !dirty} className="min-h-10 rounded-full border border-white/15 px-4 text-xs text-white/65 disabled:opacity-40">Cancel preview</button><button type="button" onClick={onReset} disabled={!loaded || override.mode === "inherit"} className="min-h-10 rounded-full border border-white/15 px-4 text-xs text-white/65 disabled:opacity-40">Reset this context</button></div>
     </details>
   </section>;
   if (appearance?.resolvedAppearance) return <CrispusGlassSurface appearance={appearance.resolvedAppearance} className="mx-auto mb-6 w-full max-w-7xl" style={surfaceStyle}>{panel}</CrispusGlassSurface>;
