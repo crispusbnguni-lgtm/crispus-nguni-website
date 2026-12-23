@@ -97,3 +97,28 @@ export function writeAccountAppearance(storage: Pick<Storage, "setItem">, accoun
 export function resolveAppearanceSyncState(dirty: boolean): AppearanceSyncState {
   return dirty ? { kind: "unsaved-preview" } : { kind: "local-fallback" };
 }
+
+export function sameAppearanceOverride(a: AppearanceOverride, b: AppearanceOverride): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Rebase local previews without losing edits when another tab saves. */
+export function reconcileAccountAppearance(
+  saved: AccountAppearancePreferences,
+  draft: AccountAppearancePreferences,
+  incoming: AccountAppearancePreferences,
+  previousConflicts: readonly AppearanceScope[] = [],
+): { saved: AccountAppearancePreferences; draft: AccountAppearancePreferences; conflicts: AppearanceScope[] } {
+  const nextDraft = { ...draft };
+  const conflicts: AppearanceScope[] = [];
+  for (const scope of ACCOUNT_APPEARANCE_SCOPES) {
+    const localChanged = !sameAppearanceOverride(draft[scope], saved[scope]);
+    const remoteChanged = !sameAppearanceOverride(incoming[scope], saved[scope]);
+    if (!localChanged || sameAppearanceOverride(draft[scope], incoming[scope])) {
+      nextDraft[scope] = incoming[scope];
+    } else if (remoteChanged || previousConflicts.includes(scope)) {
+      conflicts.push(scope);
+    }
+  }
+  return { saved: incoming, draft: nextDraft, conflicts };
+}
