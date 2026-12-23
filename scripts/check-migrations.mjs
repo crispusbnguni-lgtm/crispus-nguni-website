@@ -1,10 +1,14 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MIGRATION_NAME = /^(\d{14})_([a-z0-9]+(?:_[a-z0-9]+)*)$/;
 const LOCK_PROVIDER = /^\s*provider\s*=\s*["']([^"']+)["']\s*$/m;
+
+// Preserve the committed bytes of this historical migration.
+const PROTECTED_CRLF_MIGRATIONS = new Set(["20261202120000_enforce_workspace_array_not_null"]);
 
 function normalizePath(value) {
   return value.replaceAll("\\", "/");
@@ -110,6 +114,9 @@ export function inspectMigrationLayout({ migrationRoot, trackedMigrationFiles = 
         sqlStatus = "zero-byte-sql";
         findings.push(finding("error", "EMPTY_MIGRATION_SQL", `migration.sql is empty: ${name}`));
       }
+      if (name.slice(0, 14) >= "20261202000000" && !PROTECTED_CRLF_MIGRATIONS.has(name) && readFileSync(migrationPath).includes(13)) {
+        findings.push(finding("error", "NEW_MIGRATION_NOT_LF", "New migration SQL must use LF line endings: " + name));
+      }
     }
 
     const relativeSqlPath = normalizePath(relative(root, migrationPath));
@@ -148,6 +155,35 @@ export function inspectMigrationLayout({ migrationRoot, trackedMigrationFiles = 
   return { inventory, findings };
 }
 
+/** Compare local SQL bytes with an explicit checksum manifest. */
+export function inspectMigrationManifest({ migrationRoot, manifestPath }) {
+  if (!existsSync(migrationRoot)) return [finding("error", "MIGRATION_ROOT_MISSING", "The migration directory is missing.")];
+  if (!existsSync(manifestPath)) return [finding("error", "MIGRATION_MANIFEST_MISSING", "The migration checksum manifest is missing.")];
+  const rows = new Map();
+  const findings = [];
+  for (const line of readFileSync(manifestPath, "utf8").split(/\r?\n/)) {
+    const cells = line.split("|").map((cell) => cell.trim().replace(/^`|`$/g, ""));
+    const name = cells[1];
+    if (!name || !MIGRATION_NAME.test(name)) continue;
+    if (rows.has(name)) findings.push(finding("error", "MIGRATION_MANIFEST_DUPLICATE", "Duplicate manifest entry: " + name));
+    rows.set(name, { checksum: cells[5], status: cells[6] });
+  }
+  for (const entry of readdirSync(migrationRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !MIGRATION_NAME.test(entry.name)) continue;
+    const row = rows.get(entry.name);
+    if (!row) {
+      findings.push(finding("error", "MIGRATION_MANIFEST_ENTRY_MISSING", "No checksum manifest entry: " + entry.name));
+      continue;
+    }
+    const sql = join(migrationRoot, entry.name, "migration.sql");
+    const actual = existsSync(sql) ? createHash("sha256").update(readFileSync(sql)).digest("hex") : null;
+    if (row.status !== "RAW_MATCH" || !/^[a-f0-9]{64}$/i.test(row.checksum ?? "") || actual !== row.checksum.toLowerCase()) {
+      findings.push(finding("error", "MIGRATION_CHECKSUM_UNRESOLVED", "Successful raw SQL checksum is unresolved: " + entry.name));
+    }
+  }
+  return findings;
+}
+
 function readTrackedMigrationFiles(repositoryRoot) {
   const output = execFileSync("git", ["ls-files", "--", "prisma/migrations"], {
     cwd: repositoryRoot,
@@ -172,6 +208,13 @@ function run() {
   }
 
   const { inventory, findings } = inspectMigrationLayout({ migrationRoot, trackedMigrationFiles });
+  const manifestIndex = process.argv.indexOf("--manifest");
+  if (manifestIndex !== -1) {
+    const manifestPath = process.argv[manifestIndex + 1];
+    findings.push(...(manifestPath && !manifestPath.startsWith("--")
+      ? inspectMigrationManifest({ migrationRoot, manifestPath: resolve(repositoryRoot, manifestPath) })
+      : [finding("error", "MIGRATION_MANIFEST_MISSING", "Provide a path after --manifest.")]));
+  }
   for (const item of inventory) {
     console.log(`${item.migrationSql === "present" ? "SQL" : item.migrationSql.toUpperCase()} ${item.name}${item.tracked === false ? " [untracked]" : ""}`);
   }
