@@ -11,10 +11,11 @@ import { ACCOUNT_APPEARANCE_DEFAULTS, accountAppearanceStorageKey, readAccountAp
 import { isAppearanceAccountContextCurrent, LEGACY_READER_PREFERENCES_STORAGE_KEY, prepareLegacyAppearanceImport, type LegacyAppearanceImport } from "@/lib/product/appearance-preference-state";
 import { legacyRefractionStrength } from "@/lib/product/appearance-glass-adapter";
 import { DEFAULT_DISPLAY_STUDIO_PREFERENCES } from "@/lib/display-studio-preferences";
+import { DEFAULT_ATMOSPHERE, sanitizeAtmosphere, type AtmosphereSettings } from "@/lib/product/atmosphere";
 import styles from "./PersonalAppearanceProvider.module.css";
 
 type GlobalDefaults = typeof DEFAULT_DISPLAY_STUDIO_PREFERENCES;
-type ScopeValue = { presetId: AppearancePresetId; glass: { glass: number; frost: number; transparency: number; reflection: number; depth: number }; reduceTransparency: boolean; radius: number | null; resolvedAppearance: ResolvedAppearanceConfiguration; highContrast: boolean };
+type ScopeValue = { presetId: AppearancePresetId; glass: { glass: number; frost: number; transparency: number; reflection: number; depth: number }; reduceTransparency: boolean; radius: number | null; resolvedAppearance: ResolvedAppearanceConfiguration; highContrast: boolean; atmosphere: AtmosphereSettings; atmosphereMotion: boolean };
 type ControlValue = { override: AppearanceOverride; globalState: "loading" | "available" | "unavailable"; dirty: boolean; syncState: AppearanceSyncState; storageError: string; feedback: string; loaded: boolean; onUpdate: (patch: Partial<AppearanceOverride>) => void; onApply: () => void; onCancel: () => void; onReset: () => void };
 const AppearanceScopeContext = createContext<ScopeValue | null>(null);
 const AppearanceControlContext = createContext<ControlValue | null>(null);
@@ -111,7 +112,8 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
       performanceProfile: profile,
     }).configuration;
   }, [scope, dirty, inherited, override.mode, override.appearanceV2, preset.id, scopeBase.glass.glass, scopeBase.glass.frost, scopeBase.glass.transparency, scopeBase.glass.reflection, scopeBase.glass.depth, scopeBase.radius, scopeBase.reduceTransparency, reducedMotion, globalDefaults.highContrast, profile]);
-  const scopeValue: ScopeValue = { ...scopeBase, resolvedAppearance, highContrast: globalDefaults.highContrast };
+  const atmosphere = inherited ? DEFAULT_ATMOSPHERE : sanitizeAtmosphere(override.atmosphere);
+  const scopeValue: ScopeValue = { ...scopeBase, resolvedAppearance, highContrast: globalDefaults.highContrast, atmosphere, atmosphereMotion: effects.decorativeMotion && !reducedMotion };
 
   const variables = useMemo(() => ({
     "--accent": preset.colors.accent,
@@ -138,7 +140,8 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
   function applyLocal() {
     if (!loadedForAccount) return;
     try {
-      const next = writeAccountAppearance(window.localStorage, accountId, activeDraft);
+      const latest = readAccountAppearanceResult(window.localStorage, accountId).preferences;
+      const next = writeAccountAppearance(window.localStorage, accountId, { ...latest, [scope]: activeDraft[scope] });
       setSaved(next); setDraft(next); setStorageError(""); setFeedback("Applied to this account on this device. This preference is not synchronized to the account server.");
     } catch {
       setStorageError("Could not save this browser-local appearance preference. The current preview remains active until this page closes.");
@@ -232,6 +235,22 @@ export function PersonalAppearanceControlPanel({ scope }: { scope: AppearanceSco
     <details className="rounded-2xl border border-white/10 bg-black/15 p-4 sm:p-5">
       <summary className="cursor-pointer text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"><span id={`${scope}-appearance-title`}>{scope === "dashboard" ? "Dashboard appearance" : "Portfolio appearance"}</span><span className="ml-2 text-xs font-normal text-white/45">{override.mode === "inherit" ? "Inherited defaults" : "Personal override"} · local preview</span></summary>
       <p className="mt-2 text-xs text-white/50">Choose a scope-specific look. Preview updates immediately; Apply stores only in this account&apos;s browser scope. Account synchronization is not connected.</p>
+      {scope === "dashboard" && <fieldset className="mt-4 grid gap-3 rounded-xl border border-white/15 p-3 sm:grid-cols-2">
+        <legend className="px-1 text-sm font-semibold">Dashboard atmosphere</legend>
+        <label className="grid gap-1 text-xs text-white/70">Scene
+          <select disabled={!loaded} value={(override.mode === "inherit" ? DEFAULT_ATMOSPHERE : sanitizeAtmosphere(override.atmosphere)).scene}
+            onChange={(event) => onUpdate({ mode: "override", presetId: panelPresetId, atmosphere: { ...(appearance?.atmosphere ?? DEFAULT_ATMOSPHERE), scene: event.target.value as AtmosphereSettings["scene"] } })}
+            className="min-h-10 rounded-lg border border-white/15 bg-slate-950 px-3 text-sm text-white">
+            <option value="aurora">Aurora</option><option value="ocean">Ocean</option><option value="studio">Studio light</option><option value="none">Off</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs text-white/70">Lighting intensity
+          <input disabled={!loaded || appearance?.atmosphere.scene === "none"} type="range" min="0" max="100" step="1"
+            value={Math.round((appearance?.atmosphere.intensity ?? DEFAULT_ATMOSPHERE.intensity) * 100)}
+            onChange={(event) => onUpdate({ mode: "override", presetId: panelPresetId, atmosphere: { ...(appearance?.atmosphere ?? DEFAULT_ATMOSPHERE), intensity: Number(event.target.value) / 100 } })} />
+        </label>
+        <p className="text-xs text-white/50 sm:col-span-2">Changes preview on the dashboard immediately. Apply saves them in this browser.</p>
+      </fieldset>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="grid gap-1 text-xs text-white/55">Appearance source<select disabled={!loaded} value={override.mode} onChange={(event) => onUpdate({ mode: event.target.value as AppearanceOverride["mode"] })} className="min-h-10 rounded-lg border border-white/15 bg-slate-950 px-3 text-sm text-white"><option value="inherit">Inherit global defaults</option><option value="override">Use personal override</option></select></label>
         <fieldset disabled={!loaded || override.mode !== "override"} className="min-w-0 sm:col-span-2 lg:col-span-3"><legend className="mb-2 text-xs text-white/55">Appearance presets <span className="ml-1 text-white/40">{override.mode === "inherit" ? `Inherited: ${APPEARANCE_PRESETS.find((item) => item.id === appearance?.presetId)?.name ?? "global default"}` : "Choose an unsaved local preview"}</span></legend><div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">{APPEARANCE_PRESETS.map((item) => <button key={item.id} type="button" aria-pressed={(override.mode === "inherit" ? appearance?.presetId : override.presetId) === item.id} aria-label={`${item.name}: ${item.description}`} onClick={() => item.id === "ocean-glass" ? previewOceanGlass() : onUpdate({ presetId: item.id, glassIntensity: Math.round(item.glassOpacity * 100), radius: item.radius, appearanceV2: undefined })} className="min-h-[4.5rem] overflow-hidden rounded-xl border border-white/15 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] aria-pressed:border-[var(--accent)] aria-pressed:ring-1 aria-pressed:ring-[var(--accent)]"><span aria-hidden="true" className="block h-7 border-b border-white/15" style={{ background: `linear-gradient(120deg, ${item.colors.primary}, ${item.colors.secondary} 55%, ${item.colors.accent})` }} /><span className="block truncate px-2 pt-1.5 text-xs font-semibold text-white">{item.name}</span><span className="block truncate px-2 pb-1.5 text-[.65rem] text-white/50">{item.description}</span></button>)}</div></fieldset>
