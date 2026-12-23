@@ -13,6 +13,7 @@ import { legacyRefractionStrength } from "@/lib/product/appearance-glass-adapter
 import { DEFAULT_DISPLAY_STUDIO_PREFERENCES } from "@/lib/display-studio-preferences";
 import { DEFAULT_ATMOSPHERE, sanitizeAtmosphere, type AtmosphereSettings } from "@/lib/product/atmosphere";
 import styles from "./PersonalAppearanceProvider.module.css";
+import atmosphereStyles from "./DashboardAtmosphere.module.css";
 
 type GlobalDefaults = typeof DEFAULT_DISPLAY_STUDIO_PREFERENCES;
 type ScopeValue = { presetId: AppearancePresetId; glass: { glass: number; frost: number; transparency: number; reflection: number; depth: number }; reduceTransparency: boolean; radius: number | null; resolvedAppearance: ResolvedAppearanceConfiguration; highContrast: boolean; atmosphere: AtmosphereSettings; atmosphereMotion: boolean };
@@ -277,7 +278,23 @@ export function PersonalAppearanceControlPanel({ scope, defaultOpen = false }: {
             value={Math.round((appearance?.atmosphere.intensity ?? DEFAULT_ATMOSPHERE.intensity) * 100)}
             onChange={(event) => onUpdate({ mode: "override", presetId: panelPresetId, atmosphere: { ...(appearance?.atmosphere ?? DEFAULT_ATMOSPHERE), intensity: Number(event.target.value) / 100 } })} />
         </label>
-        <p className="text-xs text-white/50 sm:col-span-2">Changes preview on the dashboard immediately. Apply saves them in this browser.</p>
+        <div className="space-y-2 sm:col-span-2">
+          <p className="text-xs text-white/70">Scene preview</p>
+          <div className={atmosphereStyles.preview} aria-hidden="true">
+            <div className={atmosphereStyles.atmosphere}
+              data-scene={appearance?.reduceTransparency || appearance?.highContrast ? "none" : (appearance?.atmosphere.scene ?? DEFAULT_ATMOSPHERE.scene)}
+              data-motion={String(Boolean(appearance?.atmosphereMotion))}
+              style={{ "--atmosphere-intensity": appearance?.atmosphere.intensity ?? DEFAULT_ATMOSPHERE.intensity } as CSSProperties}>
+              <div className={atmosphereStyles.lights} />
+              <div className={atmosphereStyles.vignette} />
+            </div>
+            <div className={atmosphereStyles.previewContent}>
+              <div className={atmosphereStyles.previewCard}><i /><i /><i /></div>
+              <div className={atmosphereStyles.previewCard}><i /><i /><i /></div>
+            </div>
+          </div>
+          <p className="text-xs text-white/50">Preview uses the current scene and intensity. Apply saves changes in this browser.</p>
+        </div>
       </fieldset>}
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="grid gap-1 text-xs text-white/55">Appearance source<select disabled={!loaded} value={override.mode} onChange={(event) => onUpdate({ mode: event.target.value as AppearanceOverride["mode"] })} className="min-h-10 rounded-lg border border-white/15 bg-slate-950 px-3 text-sm text-white"><option value="inherit">Inherit global defaults</option><option value="override">Use personal override</option></select></label>
