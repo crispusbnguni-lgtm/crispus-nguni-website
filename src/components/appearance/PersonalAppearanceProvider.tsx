@@ -199,7 +199,7 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
   </AppearanceControlContext.Provider>;
 }
 
-export function PersonalAppearanceControlPanel({ scope }: { scope: AppearanceScope }) {
+export function PersonalAppearanceControlPanel({ scope, defaultOpen = false }: { scope: AppearanceScope; defaultOpen?: boolean }) {
   const controls = useContext(AppearanceControlContext);
   if (!controls) throw new Error("PersonalAppearanceControlPanel must be rendered inside PersonalAppearanceProvider.");
   const appearance = useContext(AppearanceScopeContext);
@@ -260,7 +260,7 @@ export function PersonalAppearanceControlPanel({ scope }: { scope: AppearanceSco
   }
   const surfaceStyle: CSSProperties = { position: "relative", display: "block", width: "100%", borderRadius: `${radius}px`, border: "1px solid color-mix(in srgb, var(--text) 16%, transparent)", background: appearance?.reduceTransparency ? "var(--surface, var(--surface-solid))" : `color-mix(in srgb, var(--surface, var(--surface-solid)) ${Math.round(12 + (1 - (appearance?.glass.transparency ?? 0.72)) * 22)}%, transparent)`, boxShadow: "inset 0 1px 0 rgba(255,255,255,.16), 0 12px 30px rgba(0,0,0,.12)" };
   const panel = <section aria-labelledby={`${scope}-appearance-title`} className="mx-auto mb-6 w-full max-w-7xl px-4 sm:px-6 lg:px-8">
-    <details className="rounded-2xl border border-white/10 bg-black/15 p-4 sm:p-5">
+    <details open={defaultOpen || undefined} className="rounded-2xl border border-white/10 bg-black/15 p-4 sm:p-5">
       <summary className="cursor-pointer text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"><span id={`${scope}-appearance-title`}>{scope === "dashboard" ? "Dashboard appearance" : "Portfolio appearance"}</span><span className="ml-2 text-xs font-normal text-white/45">{override.mode === "inherit" ? "Inherited defaults" : "Personal override"} · local preview</span></summary>
       <p className="mt-2 text-xs text-white/50">Choose a scope-specific look. Preview updates immediately; Apply stores only in this account&apos;s browser scope. Account synchronization is not connected.</p>
       {scope === "dashboard" && <fieldset className="mt-4 grid gap-3 rounded-xl border border-white/15 p-3 sm:grid-cols-2">
