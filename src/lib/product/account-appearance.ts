@@ -1,4 +1,5 @@
 import type { AppearancePresetId, PerformanceProfile } from "./appearance";
+import { sanitizeAtmosphere, type AtmosphereSettings } from "./atmosphere.ts";
 import { validateAppearanceConfiguration, type AppearanceConfigurationV2 } from "./appearance-contract.ts";
 
 export type AppearanceScope = "dashboard" | "portfolio";
@@ -12,6 +13,7 @@ export type AppearanceOverride = {
   radius: number;
   reduceMotion: boolean;
   reduceTransparency?: boolean;
+  atmosphere?: AtmosphereSettings;
   /** Optional explicit v2 draft; absent values retain the established v1 rendering. */
   appearanceV2?: AppearanceConfigurationV2;
 };
@@ -48,6 +50,7 @@ function sanitizeOverride(value: unknown): AppearanceOverride {
     glassIntensity: typeof input.glassIntensity === "number" && Number.isFinite(input.glassIntensity) ? Math.round(Math.min(100, Math.max(0, input.glassIntensity))) : ACCOUNT_APPEARANCE_DEFAULT.glassIntensity,
     radius: RADII.includes(input.radius as (typeof RADII)[number]) ? input.radius as number : ACCOUNT_APPEARANCE_DEFAULT.radius,
     reduceMotion: typeof input.reduceMotion === "boolean" ? input.reduceMotion : false,
+    ...(input.atmosphere !== undefined ? { atmosphere: sanitizeAtmosphere(input.atmosphere) } : {}),
     ...(typeof input.reduceTransparency === "boolean" ? { reduceTransparency: input.reduceTransparency } : {}),
     ...(input.appearanceV2 && validateAppearanceConfiguration(input.appearanceV2).ok
       ? { appearanceV2: validateAppearanceConfiguration(input.appearanceV2).value ?? undefined }
