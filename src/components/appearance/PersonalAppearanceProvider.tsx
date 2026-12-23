@@ -53,17 +53,27 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
 
   useEffect(() => {
     const key = accountAppearanceStorageKey(accountId);
-    function onStorage(event: StorageEvent) {
-      if (event.key !== key && event.key !== null) return;
+    function refreshAppearance() {
       try {
-        if (event.storageArea !== window.localStorage) return;
         const result = readAccountAppearanceResult(window.localStorage, accountId);
         if (!result.storageAvailable) { setStorageError("Browser storage is unavailable."); return; }
         setAppearanceState((current) => reconcileAccountAppearance(current.saved, current.draft, result.preferences, current.conflicts));
-      } catch { setStorageError("Could not read the appearance change from another tab."); }
+      } catch { setStorageError("Could not read the latest appearance change."); }
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== key && event.key !== null) return;
+      try { if (event.storageArea === window.localStorage) refreshAppearance(); }
+      catch { setStorageError("Browser storage is unavailable."); }
+    }
+    function onAppearanceChanged(event: Event) {
+      if (event instanceof CustomEvent && event.detail === accountId) refreshAppearance();
     }
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener("crispus-appearance-changed", onAppearanceChanged);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("crispus-appearance-changed", onAppearanceChanged);
+    };
   }, [accountId]);
 
   useEffect(() => {
@@ -165,6 +175,7 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
       }
       const next = writeAccountAppearance(window.localStorage, accountId, { ...latest.preferences, [scope]: rebased.draft[scope] });
       setAppearanceState(reconcileAccountAppearance(next, rebased.draft, next, rebased.conflicts));
+      window.dispatchEvent(new CustomEvent("crispus-appearance-changed", { detail: accountId }));
       setStorageError(""); setFeedback("Applied to this account on this device. This preference is not synchronized to the account server.");
     } catch {
       setStorageError("Could not save this browser-local appearance preference. The current preview remains active until this page closes.");
