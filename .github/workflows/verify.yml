@@ -1,0 +1,43 @@
+name: Verify CRISPUS
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install locked dependencies
+        id: install
+        run: npm ci --no-audit --no-fund
+      - name: Type check
+        if: always() && steps.install.outcome == 'success'
+        run: npx tsc --noEmit
+      - name: Run offline tests
+        if: always() && steps.install.outcome == 'success'
+        shell: bash
+        run: |
+          mapfile -t files < <(find tests -maxdepth 1 -name '*.test.mjs' ! -iname '*postgres*' ! -iname '*integration*' ! -iname '*database*' ! -iname '*vault*' | sort)
+          node --test --test-concurrency=4 "${files[@]}"
+      - name: Build application
+        if: always() && steps.install.outcome == 'success'
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+        shell: bash
+        run: |
+          export AUTH_SECRET="$(openssl rand -hex 32)"
+          export NEXT_PUBLIC_SUPABASE_URL="http://127.0.0.1:54321"
+          export SUPABASE_SERVICE_ROLE_KEY="$(openssl rand -hex 32)"
+          npm run build

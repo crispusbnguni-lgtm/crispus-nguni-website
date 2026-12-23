@@ -10,6 +10,7 @@ import {
 } from "react";
 import { Glass } from "@samasante/liquid-glass";
 import { usePersonalAppearanceScope } from "@/components/appearance/PersonalAppearanceProvider";
+import { CrispusGlassSurface } from "@/components/ui/CrispusGlassSurface";
 
 type LiquidLensSurfaceProps = Omit<
   HTMLAttributes<HTMLDivElement>,
@@ -179,6 +180,21 @@ export function LiquidLensSurface({
     borderRadius: `${Math.max(0, radius ?? appearanceScope?.radius ?? 24)}px`,
     ...style,
   };
+
+  // Scoped surfaces share the resolved Display Studio settings as the preview.
+  if (appearanceScope) {
+    const resolved = appearanceScope.resolvedAppearance;
+    const scopedRadius = Math.min(64, Math.max(0, radius ?? appearanceScope.radius ?? resolved.geometry.radiusPx));
+    const factor = INTENSITY_OPACITY[intensity];
+    const scoped = {
+      ...resolved,
+      geometry: { ...resolved.geometry, radiusPx: scopedRadius },
+      compatibility: { ...resolved.compatibility, legacy: { ...resolved.compatibility.legacy, radiusPx: scopedRadius, glassLevel: resolved.compatibility.legacy.glassLevel * factor } },
+      optics: { ...resolved.optics, ...(resolved.optics.refractionStrength !== undefined ? { refractionStrength: resolved.optics.refractionStrength * factor } : {}) },
+    };
+    return <CrispusGlassSurface {...props} appearance={scoped} data-crispus-liquid-lens="true" data-glass-intensity={intensity}
+      className={"crispus-live-liquid-surface " + className} style={surfaceStyle}>{children}</CrispusGlassSurface>;
+  }
 
   if (activeReducedTransparency) {
     return <div {...props} data-crispus-liquid-lens="fallback" data-glass-intensity={intensity} data-reduce-transparency="true" className={`crispus-live-liquid-surface ${className}`.trim()} style={surfaceStyle}>{children}</div>;

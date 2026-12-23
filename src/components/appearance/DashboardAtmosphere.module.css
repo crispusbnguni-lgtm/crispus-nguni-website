@@ -1,0 +1,19 @@
+.atmosphere { position: fixed; inset: 0; z-index: -10; overflow: hidden; pointer-events: none; contain: paint; }
+.lights, .vignette, .imageShade { position: absolute; inset: 0; }
+.lights { inset: -8%; opacity: var(--atmosphere-intensity, .55);
+  background: radial-gradient(ellipse at 12% 12%, #6355d9 0%, transparent 42%),
+    radial-gradient(ellipse at 90% 28%, #168fa9 0%, transparent 40%),
+    radial-gradient(ellipse at 42% 100%, var(--accent, #d9a441) 0%, transparent 38%); }
+.atmosphere[data-scene="ocean"] .lights {
+  background: radial-gradient(ellipse at 15% 5%, #2569ad 0%, transparent 43%),
+    radial-gradient(ellipse at 90% 35%, #19a7b7 0%, transparent 42%),
+    radial-gradient(ellipse at 48% 100%, #174975 0%, transparent 46%); }
+.atmosphere[data-scene="studio"] .lights {
+  background: radial-gradient(ellipse at 22% 0%, #e3be84 0%, transparent 44%),
+    radial-gradient(ellipse at 85% 10%, #9aafcf 0%, transparent 38%); }
+.atmosphere[data-scene="none"] .lights { display: none; }
+.vignette { background: linear-gradient(180deg, rgba(5,7,13,.12), transparent 42%, rgba(5,7,13,.36)); }
+.imageShade { background: rgba(5,7,13,.38); }
+.atmosphere[data-motion="true"] .lights { animation: drift 28s ease-in-out infinite alternate; }
+@keyframes drift { from { transform: translate3d(-1%, 0, 0) scale(1); } to { transform: translate3d(1%, 1%, 0) scale(1.025); } }
+@media (prefers-reduced-motion: reduce) { .atmosphere[data-motion="true"] .lights { animation: none; } }

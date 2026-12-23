@@ -14,6 +14,8 @@ import type { WelcomePageContent } from "@/lib/welcome-page";
 import { supportedPersonalizationLocale, type PersonalizationKey, type PersonalizationLocale } from "@/lib/personalization-locales";
 import { writePersonalizationLocaleCookie } from "@/lib/personalization-locale-cookie";
 import { usePersonalizationText } from "./usePersonalizationText";
+import { GreetingMessageLibrary } from "./GreetingMessageLibrary";
+import { readGreetingMessageOverrides } from "@/lib/greeting-message-library";
 type StudioSettings = WelcomePageContent["contextualGreetings"];
 
 const bands: GreetingBand[] = ["night", "morning", "afternoon", "evening", "late"];
@@ -38,6 +40,7 @@ function read(id: string): GreetingPreferences {
       timezone: validTimezone(typeof raw.timezone === "string" ? raw.timezone : undefined),
       override: typeof raw.override === "string" ? raw.override.slice(0, 120) : "",
       messages: Object.fromEntries(bands.filter(b => typeof raw.messages?.[b] === "string").map(b => [b, raw.messages[b].slice(0, 120)])),
+      occasionMessages: readGreetingMessageOverrides(raw.occasionMessages),
       enabledEvents: Array.isArray(raw.enabledEvents) ? raw.enabledEvents.filter((v: unknown) => typeof v === "string") : [],
       enabledKinds: Array.isArray(raw.enabledKinds) ? calendarGreetingKinds.filter(k => raw.enabledKinds.includes(k)) : [],
       configuredOccasions: Array.isArray(raw.configuredOccasions) ? raw.configuredOccasions.filter((o: Record<string, unknown>) => o && typeof o.id === "string" && typeof o.date === "string" && typeof o.message === "string" && typeof o.enabled === "boolean" && ["birthday", "anniversary", "holiday", "custom", "achievement", "appointment", "rest"].includes(String(o.kind))).slice(0, 50) : [] };
@@ -138,6 +141,8 @@ export function ContextualGreeting({ accountId, name, savedTimezone, studio, occ
   const sources = contextEnabled ? [
     kinds.some(kind => kind === "exam-preparation" || kind === "exam-day" || kind === "exam-follow-up") ? "exams" : "",
     kinds.includes("achievement") ? "achievements" : "", kinds.includes("appointment") ? "appointments" : "",
+    kinds.includes("tasks") ? "tasks" : "", kinds.includes("projects") ? "projects" : "",
+    kinds.includes("workspace-reminders") ? "reminders" : "",
   ].filter(Boolean).join(",") : "";
   const zone = validTimezone(state?.prefs.timezone) ?? validTimezone(savedTimezone ?? undefined) ?? state?.zone;
   const context = useContextOccasions(accountId, sources, state?.now, zone);
@@ -188,6 +193,7 @@ export function GreetingSettings({ accountId, name, savedTimezone, studio, occas
     </div>
     <p className="mt-3">{t("preview")}: {preview.message}</p><p className="text-xs opacity-70">{t("sourceHelp")}</p>
     <Link className="inline-block text-sm underline underline-offset-4" href="/dashboard/display-studio/atmosphere">{t("adjustAtmosphere")}</Link>
+    <GreetingMessageLibrary locale={locale} preferences={prefs} onChange={update} />
     <fieldset className="mt-3 space-y-2"><legend>{t("occasions")}</legend><p className="text-xs opacity-70">{t("occasionHelp")}</p>
       <select aria-label={t("occasionType")} value={occasionKind} onChange={e => setOccasionKind(e.target.value as typeof occasionKind)}>{(["custom", "birthday", "anniversary", "holiday", "achievement", "appointment", "rest"] as const).map(k => <option key={k} value={k}>{t(`${k}Kind`)}</option>)}</select>
       <input aria-label={t("occasionDate")} type="date" value={occasionDate} onChange={e => setOccasionDate(e.target.value)} />

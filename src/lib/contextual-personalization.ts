@@ -1,10 +1,12 @@
 import type { PersonalizationKey, PersonalizationLocale } from "./personalization-locales.ts";
+import { formatGreetingTemplate } from "./greeting-message-library.ts";
 export type GreetingBand = "night" | "morning" | "afternoon" | "evening" | "late";
 export type OccasionKind = "exam-preparation" | "exam-day" | "exam-follow-up" | "achievement" | "birthday" | "anniversary" | "appointment" | "holiday" | "rest" | "custom" | "tasks" | "projects" | "workspace-reminders";
 export type VerifiedOccasion = { id: string; kind: OccasionKind; message: string; messageKey?: PersonalizationKey; messageValues?: Record<string, string>; startsAt: string; endsAt: string; verified: boolean; enabled: boolean; personal: boolean; title?: string; reason?: string; href?: string };
 export type GreetingPreferences = {
   automatic: boolean; useName: boolean; timezone?: string; override?: string; locale?: PersonalizationLocale;
   messages?: Partial<Record<GreetingBand, string>>; enabledEvents: string[]; enabledKinds?: OccasionKind[]; atmosphere?: boolean; examFocus?: boolean;
+  occasionMessages?: Partial<Record<OccasionKind, string>>;
   configuredOccasions?: { id: string; kind: "birthday" | "anniversary" | "holiday" | "custom" | "achievement" | "appointment" | "rest"; date: string; message: string; enabled: boolean; startTime?: string; endTime?: string }[];
 };
 export const defaultGreetingPreferences: GreetingPreferences = { automatic: false, useName: true, enabledEvents: [] };
@@ -38,7 +40,10 @@ export function resolveContextualGreeting(input: {
     .sort((a, b) => Number(b.personal) - Number(a.personal) || Date.parse(a.startsAt) - Date.parse(b.startsAt) || a.id.localeCompare(b.id, "en"));
   const event = p.automatic ? events[0] : undefined;
   const override = p.override?.trim();
-  const translatedEvent = event?.messageKey && input.translate ? input.translate(event.messageKey, event.messageValues) : event?.message.trim();
+  const selectedTemplate = event && !event.personal ? p.occasionMessages?.[event.kind]?.trim() : undefined;
+  const translatedEvent = selectedTemplate
+    ? formatGreetingTemplate(selectedTemplate, event?.title ?? event?.messageValues?.title)
+    : event?.messageKey && input.translate ? input.translate(event.messageKey, event.messageValues) : event?.message.trim();
   const defaultBand = band && input.translate ? input.translate(`band.${band}`) : band ? greetingMessages[band] : "";
   const message = override || translatedEvent || (p.automatic && band ? p.messages?.[band]?.trim() || input.studioMessages?.[band]?.trim() || defaultBand : "")
     || input.studioDefault?.trim() || (input.translate ? input.translate("welcome") : "Welcome back");

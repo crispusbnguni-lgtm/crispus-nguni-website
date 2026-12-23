@@ -23,13 +23,15 @@ export function calendarGreetingOccasions(events: WorkspaceCalendarEvent[], now:
       : title && kind === "achievement" ? `You recorded completion of ${title}` : messages[kind];
     const titled = title && ["exam-preparation", "exam-day", "exam-follow-up", "achievement"].includes(kind);
     const messageKey = titled ? `${kind}-title` as "exam-preparation-title" | "exam-day-title" | "exam-follow-up-title" | "achievement-title" : kind;
-    result.push({ id: `${e.sourceType}:${e.sourceId}:${kind}`, kind, message, messageKey, messageValues: titled ? { title } : undefined, startsAt: new Date(start).toISOString(),
+    result.push({ id: `${e.sourceType}:${e.sourceId}:${kind}`, kind, message, messageKey, title, messageValues: titled ? { title } : undefined, startsAt: new Date(start).toISOString(),
       endsAt: new Date(end).toISOString(), verified: true, enabled: true, personal: false });
   };
   for (const e of events) {
     if (["CANCELLED", "RESCHEDULED", "ARCHIVED"].includes(e.status ?? "")) continue;
     const start = Date.parse(e.startAt ?? "");
     const end = Date.parse(e.endAt ?? "");
+    const dueKind = e.sourceType === "GREETING_TASK" ? "tasks" : e.sourceType === "GREETING_PROJECT" ? "projects" : e.sourceType === "GREETING_REMINDER" ? "workspace-reminders" : undefined;
+    if (dueKind && Number.isFinite(start)) { add(e, dueKind, start - 3600000, start + 3600000); continue; }
     if (e.sourceType === "WORKSPACE_MILESTONE" && e.status === "COMPLETED" && (e.date || e.startAt)) {
       const zone = validTimezone(e.timezone ?? undefined) ?? "UTC";
       const instant = new Date(e.startAt ?? "");

@@ -10,6 +10,8 @@ globalThis.__academicsService = {
 };
 
 registerHooks({ resolve(specifier, context, nextResolve) {
+  if (specifier === "@prisma/client") return { url: data("export const Prisma={Decimal:class {constructor(){throw new Error('Unexpected decimal construction')}}};"), shortCircuit: true };
+  if (specifier === "@/lib/academic-intelligence-service") return { url: data("export async function computeAcademicIntelligenceForOwner(){throw new Error('Unexpected intelligence helper call');}"), shortCircuit: true };
   if (specifier === "server-only") return { url: data("export {};"), shortCircuit: true };
   if (specifier === "@/lib/prisma") return { url: data("export const prisma=globalThis.__academicsService.prisma;"), shortCircuit: true };
   if (specifier === "@/lib/consultations/timezone-core") return { url: new URL("../src/lib/consultations/timezone-core.ts", import.meta.url).href, shortCircuit: true };
