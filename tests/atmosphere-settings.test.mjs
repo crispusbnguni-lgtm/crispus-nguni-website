@@ -27,3 +27,12 @@ test("disabled and zero-intensity atmospheres leave no vignette", () => {
   assert.match(css, /\.vignette\s*\{\s*opacity:\s*var\(--atmosphere-intensity/);
   assert.match(css, /\.lights\s*\{[^}]*opacity:\s*var\(--atmosphere-intensity/);
 });
+
+test("scene preview shares the dashboard atmosphere styles and accessibility settings", () => {
+  const panel = readFileSync(new URL("../src/components/appearance/PersonalAppearanceProvider.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/components/appearance/DashboardAtmosphere.module.css", import.meta.url), "utf8");
+  assert.match(panel, /atmosphereStyles.preview/);
+  assert.match(panel, /data-scene={appearance?.reduceTransparency || appearance?.highContrast/);
+  assert.match(panel, /atmosphereStyles.lights/);
+  assert.match(css, /.preview .atmospheres*{s*position:s*absolute/);
+});
