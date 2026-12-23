@@ -3,7 +3,6 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveWelcomePageContent } from "@/lib/welcome-page";
-import { PersonalAppearanceProvider } from "@/components/appearance/PersonalAppearanceProvider";
 import { DashboardAtmosphereStudio } from "@/components/personalization/ContextualGreeting";
 import { accountPersonalizationLocales } from "@/lib/personalization-locale-server";
 
@@ -19,8 +18,6 @@ export default async function DashboardAtmospherePage() {
   return <main className="min-h-screen px-4 py-8 md:px-8"><div className="mx-auto max-w-3xl space-y-5">
     <Link href="/dashboard/display-studio" className="text-sm underline underline-offset-4">Back to Display Studio</Link>
     <h1 className="text-2xl font-semibold">Display Studio</h1>
-    <PersonalAppearanceProvider accountId={user.id} scope="dashboard">
       <DashboardAtmosphereStudio accountId={user.id} savedTimezone={workspace?.timezone} studio={studio} initialLocale={locales.locale} browserLocale={locales.browserLocale} />
-    </PersonalAppearanceProvider>
   </div></main>;
 }
