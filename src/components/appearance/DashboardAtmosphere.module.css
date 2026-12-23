@@ -17,3 +17,13 @@
 .atmosphere[data-motion="true"] .lights { animation: drift 28s ease-in-out infinite alternate; }
 @keyframes drift { from { transform: translate3d(-1%, 0, 0) scale(1); } to { transform: translate3d(1%, 1%, 0) scale(1.025); } }
 @media (prefers-reduced-motion: reduce) { .atmosphere[data-motion="true"] .lights { animation: none; } }
+
+.preview { position: relative; isolation: isolate; overflow: hidden; min-height: 112px;
+  border: 1px solid rgba(255,255,255,.16); border-radius: 16px; background: var(--bg, #05070d); }
+.preview .atmosphere { position: absolute; z-index: 0; }
+.previewContent { position: relative; z-index: 1; display: flex; gap: 12px; padding: 20px; }
+.previewCard { flex: 1; min-width: 0; padding: 14px; border: 1px solid rgba(255,255,255,.2);
+  border-radius: 12px; background: rgba(127,127,127,.12); }
+.previewCard i { display: block; height: 5px; margin-bottom: 7px; border-radius: 4px; background: rgba(255,255,255,.36); }
+.previewCard i:first-child { width: 45%; height: 7px; }
+.previewCard i:last-child { width: 65%; margin-bottom: 0; }
