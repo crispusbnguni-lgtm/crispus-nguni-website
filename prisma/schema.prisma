@@ -1597,6 +1597,10 @@ model PortfolioSite {
   websiteBackground      String?
   published              Boolean                @default(false)
   visibility             PortfolioVisibility    @default(PUBLIC)
+  profileDraft           Json?
+  profileDraftRevision   Int                    @default(0)
+  studioPreferences      Json?
+  analyticsEnabled       Boolean                @default(false)
 
   createdAt              DateTime               @default(now())
   updatedAt              DateTime               @updatedAt
@@ -1612,6 +1616,8 @@ model PortfolioSite {
   showSkills             Boolean                @default(true)
   showTestimonials       Boolean                @default(true)
 
+  dailyViews              PortfolioDailyView[]
+  additionalEntries      PortfolioEntry[]
   education              Education[]
   experiences            Experience[]
   insights               Insight[]
@@ -1774,6 +1780,7 @@ model Project {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   portfolio    PortfolioSite @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  galleryEntries PortfolioEntry[]
 }
 
 model Testimonial {
@@ -2357,4 +2364,36 @@ model EmailActionToken {
 
   @@index([userId, purpose, consumedAt])
   @@index([expiresAt])
+}
+
+model PortfolioEntry {
+  id           String        @id @default(cuid())
+  portfolioId  String
+  kind         String
+  title        String
+  organization String?
+  description  String?
+  date         DateTime?
+  url          String?
+  imageUrl     String?
+  altText      String?
+  projectId    String?
+  visible      Boolean       @default(false)
+  sortOrder    Int           @default(0)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  portfolio    PortfolioSite @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  project      Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([portfolioId, kind, sortOrder])
+  @@index([projectId])
+}
+
+model PortfolioDailyView {
+  portfolioId String
+  day         String
+  count       Int           @default(0)
+  portfolio   PortfolioSite @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+
+  @@id([portfolioId, day])
 }
