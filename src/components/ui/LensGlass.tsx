@@ -19,7 +19,7 @@ type LensGlassProps = {
   refract?: ReactNode;
   /** Solid color sampled beyond a copied refraction surface. */
   behind?: string;
-  /** Opt in to the shared v2 adapter when this surface is inside an appearance scope. */
+  /** Set false to retain legacy optics inside an appearance scope. */
   useResolvedAppearance?: boolean;
 };
 
@@ -63,7 +63,7 @@ export function LensGlass({
   glassConfig,
   refract,
   behind,
-  useResolvedAppearance = false,
+  useResolvedAppearance = true,
 }: LensGlassProps) {
   const { preferences, globalDefaultsConfigured, overriddenPreferenceKeys } = useReader();
   const appearanceScope = usePersonalAppearanceScope();

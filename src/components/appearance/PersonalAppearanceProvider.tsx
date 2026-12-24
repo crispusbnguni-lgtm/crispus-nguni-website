@@ -53,17 +53,27 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
 
   useEffect(() => {
     const key = accountAppearanceStorageKey(accountId);
-    function onStorage(event: StorageEvent) {
-      if (event.key !== key && event.key !== null) return;
+    function refreshAppearance() {
       try {
-        if (event.storageArea !== window.localStorage) return;
         const result = readAccountAppearanceResult(window.localStorage, accountId);
         if (!result.storageAvailable) { setStorageError("Browser storage is unavailable."); return; }
         setAppearanceState((current) => reconcileAccountAppearance(current.saved, current.draft, result.preferences, current.conflicts));
-      } catch { setStorageError("Could not read the appearance change from another tab."); }
+      } catch { setStorageError("Could not read the latest appearance change."); }
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== key && event.key !== null) return;
+      try { if (event.storageArea === window.localStorage) refreshAppearance(); }
+      catch { setStorageError("Browser storage is unavailable."); }
+    }
+    function onAppearanceChanged(event: Event) {
+      if (event instanceof CustomEvent && event.detail === accountId) refreshAppearance();
     }
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener("crispus-appearance-changed", onAppearanceChanged);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("crispus-appearance-changed", onAppearanceChanged);
+    };
   }, [accountId]);
 
   useEffect(() => {
@@ -165,6 +175,7 @@ export function PersonalAppearanceProvider({ accountId, scope, children }: { acc
       }
       const next = writeAccountAppearance(window.localStorage, accountId, { ...latest.preferences, [scope]: rebased.draft[scope] });
       setAppearanceState(reconcileAccountAppearance(next, rebased.draft, next, rebased.conflicts));
+      window.dispatchEvent(new CustomEvent("crispus-appearance-changed", { detail: accountId }));
       setStorageError(""); setFeedback("Applied to this account on this device. This preference is not synchronized to the account server.");
     } catch {
       setStorageError("Could not save this browser-local appearance preference. The current preview remains active until this page closes.");
@@ -309,7 +320,7 @@ export function PersonalAppearanceControlPanel({ scope, defaultOpen = false }: {
       </div>
       <section aria-labelledby={`${scope}-v2-title`} className="mt-5 rounded-xl border border-white/10 bg-black/10 p-3 sm:p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><h3 id={`${scope}-v2-title`} className="text-sm font-semibold text-white/85">Version 2 surface controls</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-white/50">These controls affect this resolved preview and the opted-in Display Studio glass preview. Other surfaces remain on their current rendering until separately integrated. Changes remain a draft until applied on this device.</p></div>
+          <div><h3 id={`${scope}-v2-title`} className="text-sm font-semibold text-white/85">Version 2 surface controls</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-white/50">These controls affect the resolved preview and glass surfaces in this appearance scope. Surfaces with custom optics retain their own rendering. Changes remain a draft until applied on this device.</p></div>
           <button type="button" disabled={!loaded} onClick={previewOceanGlass} className="min-h-10 rounded-full border border-cyan-200/25 bg-cyan-100/10 px-4 text-xs font-semibold text-cyan-50 hover:bg-cyan-100/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-40">Preview Ocean Glass v2</button>
         </div>
         <fieldset disabled={!loaded || !v2Enabled} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
