@@ -1,4 +1,5 @@
 ﻿"use client";
+import { PortfolioAssessment } from "@/components/portfolio/PortfolioAssessment";
 
 import {
   type FormEvent,
@@ -16,6 +17,9 @@ import {
 
 import { LiquidLensSurface } from "@/components/ui/LiquidLensSurface";
 import { MediaUploadField } from "@/components/dashboard/MediaUploadField";
+import { PortfolioAdditionalContentManager } from "@/components/portfolio/PortfolioAdditionalContentManager";
+import { EducationManager } from "@/components/dashboard/EducationManager";
+import { PORTFOLIO_SECTION_FLAGS } from "@/lib/portfolio-profile-draft";
 import { ServicesManager } from "@/components/dashboard/ServicesManager";
 import { ExperienceManager } from "@/components/dashboard/ExperienceManager";
 import { SkillsManager } from "@/components/dashboard/SkillsManager";
@@ -27,7 +31,7 @@ import { ConsultationTypesManager } from "@/components/portfolio/ConsultationTyp
 import { AvailabilityManager } from "@/components/portfolio/AvailabilityManager";
 import { AppearancePreview } from "@/components/portfolio/templates/AppearancePreview";
 import { TemplateGallery } from "@/components/portfolio/templates/TemplateGallery";
-import { canSaveThroughLegacyPortfolioEndpoint, PORTFOLIO_TEMPLATES } from "@/lib/product/portfolio-templates";
+import { PORTFOLIO_TEMPLATES } from "@/lib/product/portfolio-templates";
 
 type Portfolio = {
   name: string;
@@ -47,6 +51,8 @@ type Portfolio = {
   whatsapp: string | null;
   slug: string;
   published: boolean;
+  profileDraftRevision: number;
+  hasProfileDraft: boolean;
   visibility: "PUBLIC" | "UNLISTED";
   template: string;
   theme: string;
@@ -82,6 +88,8 @@ const emptyPortfolio: Portfolio = {
   whatsapp: "",
   slug: "",
   published: false,
+  profileDraftRevision: 0,
+  hasProfileDraft: false,
   visibility: "PUBLIC",
   template: "professional",
   theme: "dark",
@@ -170,6 +178,8 @@ function normalizePortfolio(
     whatsapp: data?.whatsapp ?? "",
     slug: data?.slug ?? "",
     published: Boolean(data?.published),
+    profileDraftRevision: data?.profileDraftRevision ?? 0,
+    hasProfileDraft: Boolean(data?.hasProfileDraft),
     visibility:
       data?.visibility === "UNLISTED" ? "UNLISTED" : "PUBLIC",
     template: data?.template ?? "professional",
@@ -190,11 +200,8 @@ function normalizePortfolio(
 }
 
 function portfolioSavePayload(portfolio: Portfolio): Record<string, unknown> {
-  const localPreviewFields: readonly (keyof Portfolio)[] = [
-    "showHero", "showAbout", "showServices", "showExperience", "showEducation",
-    "showSkills", "showProjects", "showTestimonials", "showInsights", "showContact",
-  ];
-  return Object.fromEntries(Object.entries(portfolio).filter(([field]) => !localPreviewFields.includes(field as keyof Portfolio)));
+  const { hasProfileDraft: _hasProfileDraft, published: _published, slug: _slug, ...payload } = portfolio;
+  return payload;
 }
 
 function SectionHeading({
@@ -496,13 +503,6 @@ export default function PortfolioEditorPage() {
   ) {
     event.preventDefault();
 
-    if (!canSaveThroughLegacyPortfolioEndpoint(portfolio.published)) {
-      setMessage(
-        "This portfolio is published. Draft-safe saving is not available yet, so these edits were not sent. The public version remains unchanged.",
-      );
-      return;
-    }
-
     setSaving(true);
     setMessage("");
 
@@ -544,7 +544,7 @@ export default function PortfolioEditorPage() {
       setMessage(
         isAdminEditing
           ? "User portfolio saved successfully."
-          : "Portfolio saved successfully."
+          : portfolio.published ? "Profile draft saved successfully." : "Portfolio saved successfully."
       );
     } catch {
       setMessage("Unable to connect to the server.");
@@ -553,15 +553,15 @@ export default function PortfolioEditorPage() {
     }
   }
 
-  async function togglePublishing() {
+  async function togglePublishing(publishDraft = false) {
     if (portfolio.published && isDirty) {
-      setMessage("Discard local edits before unpublishing so they cannot be included in the publishing request.");
+      setMessage("Save or discard local edits before changing publication status.");
       return;
     }
     setPublishing(true);
     setMessage("");
 
-    const nextPublishedState = !portfolio.published;
+    const nextPublishedState = publishDraft || !portfolio.published;
 
     try {
       const response = await fetch(portfolioApiUrl, {
@@ -757,7 +757,7 @@ export default function PortfolioEditorPage() {
       >
         {isDirty && (
           <div role="status" className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300/30 bg-amber-300/[0.08] p-4 text-sm text-white/85 sm:flex-row sm:items-center sm:justify-between">
-            <p>{portfolio.published ? "Local unsaved edits. The published portfolio remains unchanged until a draft-safe save is available." : "You have unsaved portfolio edits."}</p>
+            <p>{portfolio.published ? "You have unsaved profile edits. Save them as a draft before publishing." : "You have unsaved portfolio edits."}</p>
             <button type="button" onClick={() => { setPortfolio(persistedPortfolio); setMessage("Local edits discarded."); }} className="rounded-lg border border-white/20 px-3 py-2 text-xs font-semibold hover:bg-white/10">Discard local edits</button>
           </div>
         )}
@@ -1021,7 +1021,7 @@ export default function PortfolioEditorPage() {
             <div className="flex flex-wrap gap-3">
               <motion.button
                 type="button"
-                onClick={togglePublishing}
+                onClick={() => void togglePublishing()}
                 disabled={publishing || saving}
                 whileHover={
                   shouldReduceMotion
@@ -1056,6 +1056,13 @@ export default function PortfolioEditorPage() {
                     : "Publish Website"}
               </motion.button>
 
+              {portfolio.published && portfolio.hasProfileDraft && (
+                <button type="button" disabled={publishing || saving || isDirty}
+                  onClick={() => void togglePublishing(true)}
+                  className="rounded-xl bg-[#00C98B] px-5 py-3 text-sm font-semibold text-[#03130F] disabled:opacity-50">
+                  {publishing ? "Publishing..." : "Publish saved profile changes"}
+                </button>
+              )}
               {portfolio.published && portfolio.slug && (
                 <motion.div
                   whileHover={
@@ -1678,6 +1685,20 @@ export default function PortfolioEditorPage() {
           </AnimatedPanel>
 
           {/* Sticky save bar */}
+          <fieldset className="mb-6 rounded-2xl border border-white/15 p-4">
+            <legend className="px-2 text-sm font-semibold">Public section visibility</legend>
+            <p className="mb-3 text-xs text-white/60">Choose which sections appear when you publish the profile.</p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {PORTFOLIO_SECTION_FLAGS.map((flag) => (
+                <label key={flag} className="flex min-h-10 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={portfolio[flag]}
+                    onChange={(event) => setPortfolio((current) => ({ ...current, [flag]: event.target.checked }))} />
+                  {flag.slice(4)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
           <motion.div
             className="sticky bottom-4 z-20"
             initial={
@@ -1804,11 +1825,7 @@ export default function PortfolioEditorPage() {
             </h2>
 
             <p className="mt-3 max-w-3xl text-sm leading-7 text-white/45 sm:text-base">
-              Manage the portfolio sections available below.
-              Awards, publications separate from insights,
-              community involvement, recommendations separate
-              from testimonials, and custom sections do not
-              have saved content fields in this version.
+              Manage the portfolio sections below. Section content is saved independently. Profile and visibility changes can be saved as a draft before publication.
             </p>
           </div>
 
@@ -1820,6 +1837,12 @@ export default function PortfolioEditorPage() {
             className="space-y-8"
           >
             <motion.div variants={panelVariants}><DeferredPortfolioSection title="Services" description="Offers and service details"><ServicesManager /></DeferredPortfolioSection></motion.div>
+
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Portfolio review" description="Completeness and content suggestions"><PortfolioAssessment adminUserId={adminUserId} /></DeferredPortfolioSection></motion.div>
+
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Additional professional content" description="Certifications, awards, publications, memberships, case studies, interests, galleries and custom sections"><PortfolioAdditionalContentManager adminUserId={adminUserId} /></DeferredPortfolioSection></motion.div>
+
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Education" description="Academic qualifications and institutions"><EducationManager /></DeferredPortfolioSection></motion.div>
 
             <motion.div variants={panelVariants}><DeferredPortfolioSection title="Experience" description="Roles and career history" defaultOpen><ExperienceManager /></DeferredPortfolioSection></motion.div>
 
