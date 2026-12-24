@@ -7,6 +7,7 @@ DO $$
 DECLARE rev INTEGER; snap JSONB;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname IN ('PortfolioEntry', 'PortfolioDailyView', 'PortfolioCredentialReview') AND NOT relrowsecurity) THEN RAISE EXCEPTION 'Row security disabled'; END IF;
+  IF has_function_privilege('anon', 'public.publish_portfolio_content(text,integer)', 'EXECUTE') OR has_function_privilege('authenticated', 'public.publish_portfolio_content(text,integer)', 'EXECUTE') THEN RAISE EXCEPTION 'Publishing function exposed to API roles'; END IF;
   SELECT "contentRevision", "publishedSnapshot" INTO rev, snap FROM "PortfolioSite" WHERE id = 'site-a';
   IF snap->'education'->0->>'institution' <> 'Original University' THEN RAISE EXCEPTION 'Initial education missing'; END IF;
   IF jsonb_array_length(snap->'additionalEntries') <> 1 THEN RAISE EXCEPTION 'Private entry leaked'; END IF;
