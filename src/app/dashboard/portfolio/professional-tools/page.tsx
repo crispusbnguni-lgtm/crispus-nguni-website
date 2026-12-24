@@ -56,7 +56,7 @@ export default async function ProfessionalToolsPage() {
       {!portfolio.published && <div className="mx-auto mb-5 max-w-5xl rounded-2xl border border-amber-100/15 bg-amber-100/[.04] p-4 text-sm leading-6 text-amber-50/80"><strong className="text-amber-50">Sharing is gated.</strong> Your portfolio is unpublished. Review and publish it from the portfolio editor before generating a public QR link.</div>}
       {portfolio.published && !baseUrl && <div className="mx-auto mb-5 max-w-5xl rounded-2xl border border-amber-100/15 bg-amber-100/[.04] p-4 text-sm leading-6 text-amber-50/80"><strong className="text-amber-50">A verified public URL is not configured.</strong> QR and copy-link actions remain disabled until APP_URL or NEXT_PUBLIC_APP_URL is configured as a clean HTTPS origin.</div>}
       <ProfessionalTools portfolio={portfolio} publicUrl={publicUrl} />
-      <section id="professional-analytics" aria-labelledby="professional-analytics-title" className="mx-auto mt-5 max-w-5xl rounded-2xl border border-white/10 bg-white/[.025] p-5 sm:p-6"><p className="text-xs font-semibold uppercase tracking-[.18em] text-[#85cde6]">Analytics</p><h2 id="professional-analytics-title" className="mt-2 text-lg font-semibold">Professional analytics are not connected</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-white/60">This installation has no verified account-scoped portfolio analytics producer or persistence contract. Visit counts and engagement statistics are not shown until a trusted source is available.</p></section>
+
     </div>
   </PersonalAppearanceProvider>;
 }

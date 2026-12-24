@@ -12,6 +12,12 @@ globalThis.__portfolioApi = {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "@prisma/client") {
+      return { url: dataModule("export const Prisma = { DbNull: null };"), shortCircuit: true };
+    }
+    if (specifier === "@/lib/portfolio-profile-draft") {
+      return { url: new URL("../src/lib/portfolio-profile-draft.ts", import.meta.url).href, shortCircuit: true };
+    }
     if (specifier === "next/server") {
       return {
         url: dataModule(`export const NextResponse = { json(body, init = {}) { return { body, status: init.status ?? 200, headers: new Headers(init.headers) }; } };`),
@@ -37,13 +43,21 @@ registerHooks({
           portfolioSite: {
             async findUnique(args) {
               globalThis.__portfolioApi.lookupCalls.push(args);
-              return { id: "portfolio-id", userId: args.where.userId, slug: "owner-profile", published: false, visibility: "PUBLIC" };
-            },
-            async update(args) {
-              globalThis.__portfolioApi.updateCalls.push(args);
-              return { id: "portfolio-id", slug: "owner-profile", published: false, visibility: "PUBLIC", ...args.data };
-            },
+              return { id: "portfolio-id", userId: args.where.userId, slug: "owner-profile", published: false, visibility: "PUBLIC", profileDraft: null, profileDraftRevision: 0, timezoneReviewRequired: false, ...globalThis.__portfolioApi.current };
+            }
           },
+          async $transaction(fn) {
+            return fn({ async $queryRaw() { return [{ saved: true }]; }, portfolioSite: {
+              async updateMany(args) {
+                globalThis.__portfolioApi.updateCalls.push(args);
+                return { count: 1 };
+              },
+              async findUnique(args) {
+                const last = globalThis.__portfolioApi.updateCalls.at(-1);
+                return { id: "portfolio-id", slug: "owner-profile", published: false, visibility: "PUBLIC", profileDraft: null, profileDraftRevision: 1, ...last.data };
+              }
+            } });
+          }
         };`),
         shortCircuit: true,
       };
@@ -137,7 +151,7 @@ test("valid owner update saves public state without trusting forged identity or 
   }, { origin: "https://crispus.example" }));
 
   assert.equal(response.status, 200);
-  assert.deepEqual(globalThis.__portfolioApi.updateCalls[0].where, { userId: "owner-id" });
+  assert.deepEqual(globalThis.__portfolioApi.updateCalls[0].where, { userId: "owner-id", profileDraftRevision: 0 });
   assert.equal(globalThis.__portfolioApi.updateCalls[0].data.visibility, "UNLISTED");
   assert.equal("userId" in globalThis.__portfolioApi.updateCalls[0].data, false);
   assert.equal("role" in globalThis.__portfolioApi.updateCalls[0].data, false);
@@ -157,4 +171,23 @@ test("only the fourteen registered template IDs can be saved", async () => {
   const invalid = await PUT(request("PUT", { name: "Owner", title: "Designer", template: "unregistered-layout" }, { origin }));
   assert.equal(invalid.status, 400);
   assert.equal(globalThis.__portfolioApi.updateCalls.length, 0);
+});
+
+test("saving a published profile writes only a draft and rejects stale revisions", async () => {
+  globalThis.__portfolioApi = {
+    user: { id: "owner-id", role: "USER" }, updateCalls: [], lookupCalls: [],
+    current: { published: true, profileDraftRevision: 4 },
+  };
+  const origin = "https://crispus.example";
+  const stale = await PUT(request("PUT", { name: "Owner", title: "Designer", profileDraftRevision: 3 }, { origin }));
+  assert.equal(stale.status, 409);
+  assert.equal(globalThis.__portfolioApi.updateCalls.length, 0);
+  const saved = await PUT(request("PUT", { name: "Owner", title: "Draft title", profileDraftRevision: 4, showEducation: false }, { origin }));
+  assert.equal(saved.status, 200);
+  const update = globalThis.__portfolioApi.updateCalls[0];
+  assert.deepEqual(update.where, { userId: "owner-id", profileDraftRevision: 4 });
+  assert.equal(update.data.profileDraft.title, "Draft title");
+  assert.equal(update.data.profileDraft.showEducation, false);
+  assert.equal("title" in update.data, false);
+  assert.equal("published" in update.data, false);
 });

@@ -1,3 +1,4 @@
+import { snapshotSection } from "@/lib/portfolio-published-snapshot";
 import type { MetadataRoute } from "next";
 import { prisma } from "@/lib/prisma";
 import { resolvePublicSiteBaseUrl } from "@/lib/portfolio-public";
@@ -5,19 +6,13 @@ export const dynamic = "force-dynamic";
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = resolvePublicSiteBaseUrl();
 
-  const [portfolios, insights] = await Promise.all([prisma.portfolioSite.findMany({
-    where: {
-      published: true,
-      visibility: "PUBLIC",
-    },
-    select: {
-      slug: true,
-      updatedAt: true,
-    },
-  }), prisma.insight.findMany({
-    where: { published: true, portfolio: { published: true, visibility: "PUBLIC" } },
-    select: { slug: true, portfolio: { select: { slug: true } } },
-  })]);
+  const portfolios = await prisma.portfolioSite.findMany({
+    where: { published: true, visibility: "PUBLIC" },
+    select: { slug: true, updatedAt: true, showInsights: true, publishedSnapshot: true },
+  });
+  const insights = portfolios.flatMap(portfolio => portfolio.showInsights
+    ? snapshotSection(portfolio.publishedSnapshot, "insights").filter(row => typeof row.slug === "string")
+      .map(row => ({ slug: String(row.slug), portfolio: { slug: portfolio.slug } })) : []);
 
   return [
     {

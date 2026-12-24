@@ -1,4 +1,5 @@
 
+import { snapshotSection } from "@/lib/portfolio-published-snapshot";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Navbar } from "@/components/navigation/Navbar";
@@ -45,387 +46,55 @@ export default async function ExplorePage({
   const params = await searchParams;
   const { filters, requestedPage, invalid: invalidQuery } = parseExploreQuery(params);
 
-  const publicPortfolio = {
-    published: true,
-    visibility: "PUBLIC" as const,
-  };
-
+  const publicPortfolio = { published: true, visibility: "PUBLIC" as const };
+  const contains = (value: string) => ({ contains: value, mode: "insensitive" as const });
   const andConditions: object[] = [];
-
-  if (filters.location) {
-    andConditions.push({
-      location: {
-        contains: filters.location,
-        mode: "insensitive" as const,
-      },
-    });
-  }
-
-  if (filters.skill) {
-    andConditions.push({
-      showSkills: true,
-      skills: {
-        some: {
-          name: {
-            contains: filters.skill,
-            mode: "insensitive" as const,
-          },
-        },
-      },
-    });
-  }
-
-  if (filters.education) {
-    andConditions.push({
-      showEducation: true,
-      education: {
-        some: {
-          institution: {
-            contains: filters.education,
-            mode: "insensitive" as const,
-          },
-        },
-      },
-    });
-  }
-
-  if (filters.experience) {
-    andConditions.push({
-      showExperience: true,
-      experiences: {
-        some: {
-          OR: [
-            {
-              jobTitle: {
-                contains: filters.experience,
-                mode: "insensitive" as const,
-              },
-            },
-            {
-              company: {
-                contains: filters.experience,
-                mode: "insensitive" as const,
-              },
-            },
-          ],
-        },
-      },
-    });
-  }
-
-  if (filters.project) {
-    andConditions.push({
-      showProjects: true,
-      projects: {
-        some: {
-          OR: [
-            {
-              category: {
-                contains: filters.project,
-                mode: "insensitive" as const,
-              },
-            },
-            {
-              title: {
-                contains: filters.project,
-                mode: "insensitive" as const,
-              },
-            },
-          ],
-        },
-      },
-    });
-  }
-
+  if (filters.location) andConditions.push({ location: contains(filters.location) });
+  if (filters.skill) andConditions.push({ showSkills: true, publishedSkillSearch: contains(filters.skill) });
+  if (filters.education) andConditions.push({ showEducation: true, publishedEducationSearch: contains(filters.education) });
+  if (filters.experience) andConditions.push({ showExperience: true, publishedExperienceSearch: contains(filters.experience) });
+  if (filters.project) andConditions.push({ showProjects: true, publishedProjectSearch: contains(filters.project) });
   if (filters.q) {
-    const term = filters.q;
-
-    const searchConditions: object[] = [
-      {
-        name: {
-          contains: term,
-          mode: "insensitive" as const,
-        },
-      },
-      {
-        title: {
-          contains: term,
-          mode: "insensitive" as const,
-        },
-      },
-      {
-        location: {
-          contains: term,
-          mode: "insensitive" as const,
-        },
-      },
-      {
-        AND: [
-          { showAbout: true },
-          {
-            bio: {
-              contains: term,
-              mode: "insensitive" as const,
-            },
-          },
-        ],
-      },
-      {
-        AND: [
-          { showSkills: true },
-          {
-            skills: {
-              some: {
-                OR: [
-                  {
-                    name: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    category: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    description: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        ],
-      },
-      {
-        AND: [
-          { showEducation: true },
-          {
-            education: {
-              some: {
-                OR: [
-                  {
-                    institution: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    degree: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    field: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        ],
-      },
-      {
-        AND: [
-          { showExperience: true },
-          {
-            experiences: {
-              some: {
-                OR: [
-                  {
-                    jobTitle: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    company: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    description: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        ],
-      },
-      {
-        AND: [
-          { showProjects: true },
-          {
-            projects: {
-              some: {
-                OR: [
-                  {
-                    title: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    description: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    category: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    technologies: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        ],
-      },
-      {
-        AND: [
-          { showServices: true },
-          {
-            services: {
-              some: {
-                OR: [
-                  {
-                    title: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    description: {
-                      contains: term,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        ],
-      },
-    ];
-
-    andConditions.push({
-      OR: searchConditions,
-    });
+    const term = contains(filters.q);
+    andConditions.push({ OR: [
+      { name: term }, { title: term }, { location: term }, { showAbout: true, bio: term },
+      { showSkills: true, publishedSkillSearch: term },
+      { showEducation: true, publishedEducationSearch: term },
+      { showExperience: true, publishedExperienceSearch: term },
+      { showProjects: true, publishedProjectSearch: term },
+      { showServices: true, publishedServiceSearch: term },
+      { showTestimonials: true, publishedTestimonialSearch: term },
+      { showInsights: true, publishedInsightSearch: term },
+    ] });
   }
+  const where = { ...publicPortfolio, ...(andConditions.length ? { AND: andConditions } : {}) };
+  const backgroundPromise = getWelcomeBackgroundSettings({ publishedOnly: true });
 
-  const where = {
-    ...publicPortfolio,
-    ...(andConditions.length > 0
-      ? { AND: andConditions }
-      : {}),
-  };
-
-  const backgroundPromise = getWelcomeBackgroundSettings({
-    publishedOnly: true,
-  });
-
-  const countPromise = prisma.portfolioSite.count({ where });
-
-  const locationsPromise = prisma.portfolioSite.findMany({
-    where: {
-      ...publicPortfolio,
-      location: { not: null },
-    },
-    select: { location: true },
-    distinct: ["location"],
-    orderBy: { location: "asc" },
-    take: 100,
-  });
-
-  const skillsPromise = prisma.skill.findMany({
-    where: {
-      portfolio: {
-        ...publicPortfolio,
-        showSkills: true,
-      },
-    },
-    select: { name: true },
-    distinct: ["name"],
-    orderBy: { name: "asc" },
-    take: 100,
-  });
-
-  const educationPromise = prisma.education.findMany({
-    where: {
-      portfolio: {
-        ...publicPortfolio,
-        showEducation: true,
-      },
-    },
-    select: { institution: true },
-    distinct: ["institution"],
-    orderBy: { institution: "asc" },
-    take: 100,
-  });
-
-  const experiencePromise = prisma.experience.findMany({
-    where: {
-      portfolio: {
-        ...publicPortfolio,
-        showExperience: true,
-      },
-    },
-    select: { jobTitle: true },
-    distinct: ["jobTitle"],
-    orderBy: { jobTitle: "asc" },
-    take: 100,
-  });
-
-  const projectsPromise = prisma.project.findMany({
-    where: {
-      portfolio: {
-        ...publicPortfolio,
-        showProjects: true,
-      },
-      category: { not: null },
-    },
-    select: { category: true },
-    distinct: ["category"],
-    orderBy: { category: "asc" },
-    take: 100,
-  });
-
-  const [
-    totalCount,
-    locations,
-    skills,
-    education,
-    experiences,
-    projects,
-    background,
-  ] = await Promise.all([
-    countPromise,
-    locationsPromise,
-    skillsPromise,
-    educationPromise,
-    experiencePromise,
-    projectsPromise,
+  // Suggestions use published snapshots so editing a draft cannot leak into discovery.
+  async function suggestions(section: string, field: string, flag: string) {
+    return prisma.$queryRaw<{ value: string }[]>`
+      SELECT DISTINCT item->>${field}::text AS value
+      FROM "PortfolioSite" p
+      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(p."publishedSnapshot"->${section}::text, '[]'::jsonb)) item
+      WHERE p."published" = true AND p."visibility" = 'PUBLIC'
+        AND (to_jsonb(p)->>${flag}::text)::boolean = true
+        AND NULLIF(item->>${field}::text, '') IS NOT NULL
+      ORDER BY value LIMIT 100
+    `;
+  }
+  const [totalCount, locations, skillValues, educationValues, experienceValues, projectValues, background] = await Promise.all([
+    prisma.portfolioSite.count({ where }),
+    prisma.portfolioSite.findMany({ where: { ...publicPortfolio, location: { not: null } }, select: { location: true }, distinct: ["location"], orderBy: { location: "asc" }, take: 100 }),
+    suggestions("skills", "name", "showSkills"),
+    suggestions("education", "institution", "showEducation"),
+    suggestions("experiences", "jobTitle", "showExperience"),
+    suggestions("projects", "category", "showProjects"),
     backgroundPromise,
   ]);
+  const skills = skillValues.map(({ value: name }) => ({ name }));
+  const education = educationValues.map(({ value: institution }) => ({ institution }));
+  const experiences = experienceValues.map(({ value: jobTitle }) => ({ jobTitle }));
+  const projects = projectValues.map(({ value: category }) => ({ category }));
 
   const { currentPage, totalPages, skip } = resolveExplorePage(
     requestedPage,
@@ -445,16 +114,17 @@ export default async function ExplorePage({
       slug: true,
       showAbout: true,
       showSkills: true,
-      skills: {
-        take: 3,
-        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-        select: { id: true, name: true },
-      },
+      publishedSnapshot: true,
     },
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     skip,
     take: PAGE_SIZE,
   });
+
+  const publicPortfolios = portfolios.map(({ publishedSnapshot, ...profile }) => ({
+    ...profile,
+    skills: snapshotSection(publishedSnapshot, "skills").slice(0, 3).map(row => ({ id: String(row.id), name: String(row.name) })),
+  }));
 
   const activeFilters = Object.values(filters).filter(Boolean).length;
 
@@ -668,7 +338,7 @@ export default async function ExplorePage({
             aria-label="Public professional portfolios"
             className="grid min-w-0 grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
           >
-            {portfolios.map((portfolio, index) => (
+            {publicPortfolios.map((portfolio, index) => (
               <Link
                 key={portfolio.id}
                 href={`/p/${portfolio.slug}`}

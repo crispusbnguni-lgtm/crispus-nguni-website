@@ -128,261 +128,76 @@ export async function GET(request: Request) {
   }
 }
 
+function parseEducation(body: Record<string, unknown>) {
+  const read = (key: string) => typeof body[key] === "string" ? (body[key] as string).trim() : "";
+  const institution = read("institution");
+  const degree = read("degree");
+  const field = read("field");
+  const location = read("location");
+  const description = read("description");
+  const start = read("startDate");
+  const end = read("endDate");
+  if (!institution || !degree || institution.length > 160 || degree.length > 160 ||
+    field.length > 160 || location.length > 160 || description.length > 10_000 ||
+    typeof body.current !== "boolean") return null;
+  function date(value: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const result = new Date(value + "T00:00:00.000Z");
+    return !Number.isNaN(result.getTime()) && result.toISOString().slice(0, 10) === value ? result : null;
+  }
+  const startDate = date(start);
+  const endDate = !body.current && end ? date(end) : null;
+  if (!startDate || (!body.current && end && !endDate) || (endDate && endDate < startDate)) return null;
+  return { institution, degree, field: field || null, location: location || null,
+    description: description || null, startDate, endDate, current: body.current };
+}
+
+async function saveEducation(request: Request, updating: boolean, portfolioId: string) {
+  try {
+    const parsed = await readPortfolioContentBody(request);
+    if (!parsed.success) return parsed.response;
+    const body = parsed.value;
+    const id = typeof body.id === "string" ? body.id.trim() : "";
+    const data = parseEducation(body);
+    if (!data || (updating && !id)) {
+      return NextResponse.json({ success: false, message: "Check the institution, qualification and dates. The end date must follow the start date." }, { status: 400 });
+    }
+    const education = await withPortfolioContentOrder(portfolioId, "education", async (tx) => {
+      if (updating) {
+        const existing = await tx.education.findFirst({ where: { id, portfolioId: portfolioId }, select: { id: true } });
+        return existing ? tx.education.update({ where: { id: existing.id }, data }) : null;
+      }
+      const last = await tx.education.findFirst({ where: { portfolioId: portfolioId }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+      return tx.education.create({ data: { ...data, portfolioId: portfolioId, sortOrder: (last?.sortOrder ?? -1) + 1 } });
+    });
+    if (!education) return NextResponse.json({ success: false, message: "Education record not found." }, { status: 404 });
+    return NextResponse.json({ success: true, education, message: updating ? "Education updated successfully." : "Education added successfully." }, { status: updating ? 200 : 201 });
+  } catch (error) {
+    console.error("Education save error:", error);
+    return NextResponse.json({ success: false, message: "Unable to save education. Please retry." }, { status: 500 });
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const { portfolio, error } = await getTargetPortfolio(request, true);
-
-    if (error || !portfolio) {
-      return (
-        error ||
-        NextResponse.json(
-          {
-            success: false,
-            message: "Unable to determine portfolio.",
-          },
-          { status: 400 }
-        )
-      );
-    }
-
-    const parsedBody = await readPortfolioContentBody(request);
-    if (!parsedBody.success) return parsedBody.response;
-    const body = parsedBody.value;
-
-    const institution = String(body.institution ?? "").trim();
-    const degree = String(body.degree ?? "").trim();
-    const field = String(body.field ?? "").trim();
-    const location = String(body.location ?? "").trim();
-    const description = String(body.description ?? "").trim();
-    const startDateValue = String(body.startDate ?? "").trim();
-    const endDateValue = String(body.endDate ?? "").trim();
-    const current = Boolean(body.current);
-
-    if (!institution || !degree || !startDateValue) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Institution, degree and start date are required.",
-        },
-        { status: 400 }
-      );
-    }
-
-    const startDate = new Date(startDateValue);
-
-    if (Number.isNaN(startDate.getTime())) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Please provide a valid start date.",
-        },
-        { status: 400 }
-      );
-    }
-
-    let endDate: Date | null = null;
-
-    if (!current && endDateValue) {
-      endDate = new Date(endDateValue);
-
-      if (Number.isNaN(endDate.getTime())) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Please provide a valid end date.",
-          },
-          { status: 400 }
-        );
-      }
-
-      if (endDate < startDate) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "End date cannot be before the start date.",
-          },
-          { status: 400 }
-        );
-      }
-    }
-
-    const education = await withPortfolioContentOrder(
-      portfolio.id,
-      "education",
-      async (tx) => {
-        const lastEducation = await tx.education.findFirst({
-          where: { portfolioId: portfolio.id },
-          orderBy: { sortOrder: "desc" },
-          select: { sortOrder: true },
-        });
-        return tx.education.create({
-          data: {
-            portfolioId: portfolio.id,
-            institution,
-            degree,
-            field: field || null,
-            location: location || null,
-            startDate,
-            endDate: current ? null : endDate,
-            current,
-            description: description || null,
-            sortOrder: (lastEducation?.sortOrder ?? -1) + 1,
-          },
-        });
-      },
-    );
-
-    return NextResponse.json(
-      {
-        success: true,
-        message: "Education added successfully.",
-        education,
-      },
-      { status: 201 }
-    );
-  } catch (error) {
-    console.error("Education POST error:", error);
-
-    return NextResponse.json(
-      {
-        success: false,
-        message: "Unable to add education.",
-      },
-      { status: 500 }
-    );
+    if (error || !portfolio) return error || NextResponse.json({ success: false }, { status: 404 });
+    return saveEducation(request, false, portfolio.id);
+  } catch {
+    return NextResponse.json({ success: false, message: "Unable to save education." }, { status: 500 });
   }
 }
 
 export async function PUT(request: Request) {
   try {
     const { portfolio, error } = await getTargetPortfolio(request, true);
-
-    if (error || !portfolio) {
-      return (
-        error ||
-        NextResponse.json(
-          {
-            success: false,
-            message: "Unable to determine portfolio.",
-          },
-          { status: 400 }
-        )
-      );
-    }
-
-    const parsedBody = await readPortfolioContentBody(request);
-    if (!parsedBody.success) return parsedBody.response;
-    const body = parsedBody.value;
-
-    const id = String(body.id ?? "").trim();
-    const institution = String(body.institution ?? "").trim();
-    const degree = String(body.degree ?? "").trim();
-    const field = String(body.field ?? "").trim();
-    const location = String(body.location ?? "").trim();
-    const description = String(body.description ?? "").trim();
-    const startDateValue = String(body.startDate ?? "").trim();
-    const endDateValue = String(body.endDate ?? "").trim();
-    const current = Boolean(body.current);
-
-    if (!id || !institution || !degree || !startDateValue) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "Education ID, institution, degree and start date are required.",
-        },
-        { status: 400 }
-      );
-    }
-
-    const existingEducation = await prisma.education.findFirst({
-      where: {
-        id,
-        portfolioId: portfolio.id,
-      },
-    });
-
-    if (!existingEducation) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Education record not found.",
-        },
-        { status: 404 }
-      );
-    }
-
-    const startDate = new Date(startDateValue);
-
-    if (Number.isNaN(startDate.getTime())) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Please provide a valid start date.",
-        },
-        { status: 400 }
-      );
-    }
-
-    let endDate: Date | null = null;
-
-    if (!current && endDateValue) {
-      endDate = new Date(endDateValue);
-
-      if (Number.isNaN(endDate.getTime())) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Please provide a valid end date.",
-          },
-          { status: 400 }
-        );
-      }
-
-      if (endDate < startDate) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "End date cannot be before the start date.",
-          },
-          { status: 400 }
-        );
-      }
-    }
-
-    const education = await prisma.education.update({
-      where: {
-        id: existingEducation.id,
-      },
-      data: {
-        institution,
-        degree,
-        field: field || null,
-        location: location || null,
-        startDate,
-        endDate: current ? null : endDate,
-        current,
-        description: description || null,
-      },
-    });
-
-    return NextResponse.json({
-      success: true,
-      message: "Education updated successfully.",
-      education,
-    });
-  } catch (error) {
-    console.error("Education PUT error:", error);
-
-    return NextResponse.json(
-      {
-        success: false,
-        message: "Unable to update education.",
-      },
-      { status: 500 }
-    );
+    if (error || !portfolio) return error || NextResponse.json({ success: false }, { status: 404 });
+    return saveEducation(request, true, portfolio.id);
+  } catch {
+    return NextResponse.json({ success: false, message: "Unable to save education." }, { status: 500 });
   }
 }
+
 
 export async function PATCH(request: Request) {
   try {
@@ -404,6 +219,26 @@ export async function PATCH(request: Request) {
     const parsedBody = await readPortfolioContentBody(request);
     if (!parsedBody.success) return parsedBody.response;
     const body = parsedBody.value;
+
+    if (body.orderedIds !== undefined) {
+      const ids = body.orderedIds;
+      if (!Array.isArray(ids) || ids.length > 500 || ids.some(id => typeof id !== "string" || !id) || new Set(ids).size !== ids.length) {
+        return NextResponse.json({ success: false, message: "Invalid education order." }, { status: 400 });
+      }
+      const orderedIds = ids as string[];
+      const saved = await withPortfolioContentOrder(portfolio.id, "education", async (tx) => {
+        const records = await tx.education.findMany({ where: { portfolioId: portfolio.id }, select: { id: true } });
+        const owned = new Set(records.map(record => record.id));
+        if (owned.size !== orderedIds.length || orderedIds.some(id => !owned.has(id))) return false;
+        for (const [sortOrder, id] of orderedIds.entries()) {
+          await tx.education.update({ where: { id }, data: { sortOrder } });
+        }
+        return true;
+      });
+      return saved
+        ? NextResponse.json({ success: true, message: "Education order saved." })
+        : NextResponse.json({ success: false, message: "Education changed in another session. Reload and retry." }, { status: 409 });
+    }
 
     const id = String(body.id ?? "").trim();
 

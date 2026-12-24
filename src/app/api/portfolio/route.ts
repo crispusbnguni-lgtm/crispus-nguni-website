@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { portfolioForEditor, profileWriteMode, readSectionVisibility, type PortfolioSectionFlag } from "@/lib/portfolio-profile-draft";
 
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
@@ -98,7 +100,7 @@ export async function GET(request: Request) {
       );
     }
 
-    return noStoreJson({ success: true, portfolio });
+    return noStoreJson({ success: true, portfolio: portfolioForEditor(portfolio) });
   } catch (error) {
     console.error("Portfolio GET error:", error);
 
@@ -159,13 +161,21 @@ export async function PUT(request: Request) {
     const timezone = typeof input.timezone === "string" ? input.timezone.trim() : undefined;
     const currentPortfolio = await prisma.portfolioSite.findUnique({
       where: { userId: targetUserId },
-      select: { timezoneReviewRequired: true },
+      select: { id: true, timezoneReviewRequired: true, published: true, profileDraftRevision: true },
     });
     if (!currentPortfolio) {
       return noStoreJson({ success: false, message: "Portfolio not found." }, { status: 404 });
     }
     if (timezone !== undefined && !isValidIanaTimezone(timezone)) {
       return noStoreJson({ success: false, message: "Enter a valid IANA timezone, for example Africa/Nairobi." }, { status: 400 });
+    }
+    const sectionVisibility = readSectionVisibility(input);
+    if (!sectionVisibility) {
+      return noStoreJson({ success: false, message: "Invalid section visibility." }, { status: 400 });
+    }
+    if ((currentPortfolio.published || input.profileDraftRevision !== undefined) &&
+      input.profileDraftRevision !== currentPortfolio.profileDraftRevision) {
+      return noStoreJson({ success: false, message: "This portfolio changed in another session. Reload before saving." }, { status: 409 });
     }
     const phone = readText(input.phone);
     const website = readText(input.website);
@@ -254,7 +264,7 @@ export async function PUT(request: Request) {
       );
     }
 
-    const data: {
+    const data: Partial<Record<PortfolioSectionFlag, boolean>> & {
       name: string;
       title: string;
       bio: string | null;
@@ -296,6 +306,8 @@ export async function PUT(request: Request) {
       dashboardBackground,
       websiteBackground,
     };
+
+    Object.assign(data, sectionVisibility);
 
     // A flagged legacy timezone can only be replaced after explicit owner confirmation.
     // Ordinary profile saves and publish changes preserve the unresolved review state.
@@ -380,10 +392,32 @@ export async function PUT(request: Request) {
 
 
 
-    const portfolio = await prisma.portfolioSite.update({
-      where: { userId: targetUserId },
-      data,
+    const mode = profileWriteMode(currentPortfolio.published, input.published);
+    const writeData = mode === "draft"
+      ? {
+          profileDraft: JSON.parse(JSON.stringify(data)) as Prisma.InputJsonObject,
+          profileDraftRevision: { increment: 1 },
+        }
+      : {
+          ...data,
+          profileDraft: Prisma.DbNull,
+          profileDraftRevision: { increment: 1 },
+        };
+
+    const portfolio = await prisma.$transaction(async (tx) => {
+      const changed = await tx.portfolioSite.updateMany({
+        where: { userId: targetUserId, profileDraftRevision: currentPortfolio.profileDraftRevision },
+        data: writeData,
+      });
+      if (changed.count !== 1) return null;
+      if (input.published === true && !currentPortfolio.published) {
+        await tx.$queryRaw`SELECT publish_portfolio_content(${currentPortfolio.id}, NULL::integer)`;
+      }
+      return tx.portfolioSite.findUnique({ where: { userId: targetUserId } });
     });
+    if (!portfolio) {
+      return noStoreJson({ success: false, message: "This portfolio changed in another session. Reload before saving." }, { status: 409 });
+    }
 
     return noStoreJson({
       success: true,
@@ -392,8 +426,8 @@ export async function PUT(request: Request) {
           ? input.published
             ? "Portfolio published successfully."
             : "Portfolio unpublished successfully."
-          : "Portfolio updated successfully.",
-      portfolio,
+          : mode === "draft" ? "Portfolio draft saved successfully." : "Portfolio updated successfully.",
+      portfolio: portfolioForEditor(portfolio),
     });
   } catch (error) {
     console.error("Portfolio PUT error:", error);

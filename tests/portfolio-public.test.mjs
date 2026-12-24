@@ -13,6 +13,15 @@ globalThis.__sitemapState = { args: null, values: [], insightArgs: null, insight
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "@/lib/portfolio-published-snapshot") {
+      return { url: new URL("../src/lib/portfolio-published-snapshot.ts", import.meta.url).href, shortCircuit: true };
+    }
+    if (specifier === "next/server") {
+      return { url: dataModule("export function after() {}"), shortCircuit: true };
+    }
+    if (specifier === "@/components/portfolio/PortfolioAdditionalSections") {
+      return { url: dataModule("export function PortfolioAdditionalSections() { return null; }"), shortCircuit: true };
+    }
     if (specifier === "next/navigation") {
       return {
         url: dataModule(`export function notFound() { const error = new Error("not found"); error.code = "NOT_FOUND"; throw error; }`),
@@ -25,11 +34,13 @@ registerHooks({
     if (specifier === "@/lib/prisma") {
       return {
         url: dataModule(`export const prisma = {
+          async $queryRaw() { return []; },
           portfolioSite: {
             async findUnique(args) {
               globalThis.__publicPortfolioState.calls.push(args);
               if (globalThis.__publicPortfolioState.error) throw globalThis.__publicPortfolioState.error;
-              return globalThis.__publicPortfolioState.value;
+              const value = globalThis.__publicPortfolioState.value;
+              return value?.published ? { publishedSnapshot: {}, ...value } : value;
             },
             async count({ where }) { globalThis.__exploreState.where = where; return globalThis.__exploreState.count; },
             async findMany(args) {
@@ -149,19 +160,19 @@ test("published public and unlisted portfolios render, while drafts 404", async 
     calls: [],
   };
   const publicPage = await portfolioPage.default({ params: Promise.resolve({ slug: "public-profile" }) });
-  assert.equal(publicPage.props.children.props.portfolio.visibility, "PUBLIC");
-  assert.equal(publicPage.props.children.props.templateId, "professional");
+  assert.equal(publicPage.props.children[0].props.portfolio.visibility, "PUBLIC");
+  assert.equal(publicPage.props.children[0].props.templateId, "professional");
 
   globalThis.__publicPortfolioState.value = { published: true, visibility: "UNLISTED", websiteBackground: null, name: "Shared", template: "executive-elite" };
   const unlistedPage = await portfolioPage.default({ params: Promise.resolve({ slug: "shared-profile" }) });
-  assert.equal(unlistedPage.props.children.props.portfolio.visibility, "UNLISTED");
-  assert.equal(unlistedPage.props.children.props.templateId, "executive-elite");
+  assert.equal(unlistedPage.props.children[0].props.portfolio.visibility, "UNLISTED");
+  assert.equal(unlistedPage.props.children[0].props.templateId, "executive-elite");
 
   const { PORTFOLIO_TEMPLATES } = await import("../src/lib/product/portfolio-templates.ts");
   for (const { id } of PORTFOLIO_TEMPLATES) {
     globalThis.__publicPortfolioState.value = { published: true, visibility: "PUBLIC", websiteBackground: null, name: "Shared", template: id };
     const page = await portfolioPage.default({ params: Promise.resolve({ slug: `shared-${id}` }) });
-    assert.equal(page.props.children.props.templateId, id, `public renderer dispatch for ${id}`);
+    assert.equal(page.props.children[0].props.templateId, id, `public renderer dispatch for ${id}`);
   }
 
   globalThis.__publicPortfolioState.value = { published: false, visibility: "PUBLIC" };
@@ -221,14 +232,14 @@ test("Explore combines filters, restricts results to published PUBLIC portfolios
 test("sitemap queries public portfolios and published insights under their owner portfolio", async () => {
   globalThis.__sitemapState = {
     args: null,
-    values: [{ slug: "public-profile", updatedAt: new Date("2026-11-01T00:00:00Z") }],
+    values: [{ slug: "public-profile", updatedAt: new Date("2026-11-01T00:00:00Z"), showInsights: true, publishedSnapshot: { insights: [{ slug: "published-insight" }] } }],
     insightArgs: null,
     insights: [{ slug: "published-insight", portfolio: { slug: "public-profile" } }],
   };
   const entries = await sitemap();
 
   assert.deepEqual(globalThis.__sitemapState.args.where, { published: true, visibility: "PUBLIC" });
-  assert.deepEqual(globalThis.__sitemapState.insightArgs.where, { published: true, portfolio: { published: true, visibility: "PUBLIC" } });
+  assert.equal(globalThis.__sitemapState.args.select.publishedSnapshot, true);
   assert.ok(entries.some((entry) => entry.url.endsWith("/p/public-profile")));
   assert.ok(entries.some((entry) => entry.url.endsWith("/p/public-profile/insights/published-insight")));
   assert.equal(entries.some((entry) => entry.url.includes("unlisted")), false);

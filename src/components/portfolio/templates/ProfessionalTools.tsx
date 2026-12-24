@@ -1,5 +1,7 @@
 "use client";
 
+import { parseStudioPreferences } from "@/lib/portfolio-studio-preferences";
+
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import QRCode from "qrcode";
@@ -22,6 +24,48 @@ export function ProfessionalTools({ portfolio, publicUrl }: { portfolio: Profess
   const [cvStyle, setCvStyle] = useState<ProfessionalCvStyleId>("classic");
   const [qrResult, setQrResult] = useState<{ url: string; data: string } | null>(null);
   const [message, setMessage] = useState("");
+  const [analyticsEnabled, setAnalyticsEnabled] = useState(false);
+  const [views, setViews] = useState<{ day: string; count: number }[]>([]);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsRetry, setSettingsRetry] = useState(0);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSettings() {
+      try {
+        const response = await fetch("/api/portfolio-studio", { cache: "no-store" });
+        const data = await response.json();
+        const preferences = parseStudioPreferences(data.preferences);
+        if (!response.ok || !preferences) throw new Error("Studio settings could not be loaded.");
+        if (cancelled) return;
+        setCardSelection(preferences.cardSelection);
+        setCvSelection(preferences.cvSelection);
+        setCvStyle(preferences.cvStyle);
+        setAnalyticsEnabled(data.analyticsEnabled === true);
+        setViews(Array.isArray(data.views) ? data.views : []);
+        setSettingsLoaded(true);
+      } catch {
+        if (!cancelled) setMessage("Studio settings could not be loaded. Retry before saving.");
+      }
+    }
+    void loadSettings();
+    return () => { cancelled = true; };
+  }, [settingsRetry]);
+
+  async function saveSettings() {
+    setSavingSettings(true);
+    try {
+      const response = await fetch("/api/portfolio-studio", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preferences: { cvStyle, cardSelection, cvSelection }, analyticsEnabled }),
+      });
+      if (!response.ok) throw new Error();
+      setMessage("Studio preferences saved.");
+    } catch {
+      setMessage("Unable to save studio preferences.");
+    } finally { setSavingSettings(false); }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -60,7 +104,22 @@ export function ProfessionalTools({ portfolio, publicUrl }: { portfolio: Profess
   return <section aria-labelledby="professional-tools-heading" className="mx-auto max-w-5xl px-6 py-10">
     <div className="print:hidden">
       <h2 id="professional-tools-heading" className="sr-only">Professional Studio tools</h2>
-      <div className="mb-5 rounded-2xl border border-[#85cde6]/15 bg-[#102b43]/25 p-4 text-sm leading-6 text-white/70"><strong className="text-white">Private Studio preview.</strong> Contact and CV selections are used for your current export only. Durable preferences and publication controls are unavailable until their account-level persistence is approved and activated.</div>
+      <div className="mb-5 rounded-2xl border border-[#85cde6]/15 bg-[#102b43]/25 p-4 text-sm leading-6 text-white/70"><strong className="text-white">Private Studio.</strong> Save your export preferences to your account. Contact details remain excluded unless you select them.</div>
+      <div id="professional-analytics" className="mb-5 rounded-2xl border border-white/15 p-4">
+        <h3 className="font-semibold">Studio preferences and analytics</h3>
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={analyticsEnabled} disabled={!settingsLoaded}
+            onChange={event => setAnalyticsEnabled(event.target.checked)} />
+          <span>Collect aggregate public portfolio page loads. No visitor identifiers are stored. Counts may include bots and repeat visits.</span>
+        </label>
+        <p className="mt-2 text-sm text-white/65">Recorded page loads in the last 30 days: {views.reduce((total, day) => total + day.count, 0)}</p>
+        {views.length > 0 && <details className="mt-2 text-sm"><summary>Daily counts (UTC)</summary>
+          <ul>{views.map(view => <li key={view.day}>{view.day} · {view.count}</li>)}</ul>
+        </details>}
+        <button type="button" disabled={!settingsLoaded || savingSettings} onClick={() => void saveSettings()}
+          className="mt-3 rounded-lg bg-blue-600 px-4 py-2 disabled:opacity-50">{savingSettings ? "Saving..." : "Save studio preferences"}</button>
+        {!settingsLoaded && <button type="button" className="ml-3 underline" onClick={() => setSettingsRetry(value => value + 1)}>Retry loading</button>}
+      </div>
       <nav role="tablist" aria-label="Professional Studio tools" className="mb-5 flex flex-wrap gap-2">
         {[{ id: "card", label: "Contact card" }, { id: "share", label: "Share and QR" }, { id: "cv", label: "Print CV" }].map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={activeTool === tab.id} aria-controls={`studio-panel-${tab.id}`} onClick={() => setActiveTool(tab.id as typeof activeTool)} className={`min-h-11 rounded-full border px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#85cde6] ${activeTool === tab.id ? "border-[#85cde6]/50 bg-[#85cde6]/10 text-white" : "border-white/10 text-white/65 hover:bg-white/[.05]"}`}>{tab.label}</button>)}
       </nav>

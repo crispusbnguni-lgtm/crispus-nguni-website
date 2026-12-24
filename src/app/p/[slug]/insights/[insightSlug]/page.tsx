@@ -1,4 +1,5 @@
 
+import { publishedInsight } from "@/lib/portfolio-published-snapshot";
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
@@ -18,18 +19,12 @@ export const dynamic = "force-dynamic";
 async function findPublicInsight(params: Props["params"]) {
   const { slug, insightSlug } = await params;
 
-  return prisma.insight.findFirst({
-    where: {
-      slug: insightSlug,
-      published: true,
-      portfolio: { slug, published: true },
-    },
-    include: {
-      portfolio: {
-        select: { name: true, title: true, slug: true },
-      },
-    },
+  const portfolio = await prisma.portfolioSite.findUnique({
+    where: { slug }, select: { name: true, title: true, slug: true, published: true, showInsights: true, publishedSnapshot: true },
   });
+  if (!portfolio?.published || !portfolio.showInsights) return null;
+  const insight = publishedInsight(portfolio.publishedSnapshot, insightSlug);
+  return insight ? { ...insight, portfolio: { name: portfolio.name, title: portfolio.title, slug: portfolio.slug } } : null;
 }
 
 export async function generateMetadata({
