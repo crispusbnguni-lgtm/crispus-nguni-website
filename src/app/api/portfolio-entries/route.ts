@@ -102,8 +102,16 @@ async function save(request: Request, updating: boolean) {
       return reply({ success: false, message: "Project not found in this portfolio." }, 404);
     }
     if (updating) {
-      const result = await prisma.portfolioEntry.updateMany({ where: { id, portfolioId: owner.id }, data });
-      if (!result.count) return reply({ success: false, message: "Content not found." }, 404);
+      const existing = await prisma.portfolioEntry.findFirst({ where: { id, portfolioId: owner.id } });
+      if (!existing) return reply({ success: false, message: "Content not found." }, 404);
+      const credentialChanged = existing.kind !== data.kind || existing.title !== data.title ||
+        existing.organization !== data.organization || existing.url !== data.url ||
+        (existing.date?.toISOString() ?? null) !== (data.date?.toISOString() ?? null);
+      const result = await prisma.portfolioEntry.updateMany({
+        where: { id, portfolioId: owner.id, updatedAt: existing.updatedAt },
+        data: { ...data, ...(credentialChanged ? { verificationStatus: "UNVERIFIED", verifiedAt: null } : {}) },
+      });
+      if (!result.count) return reply({ success: false, message: "Content changed in another session. Reload and retry." }, 409);
     } else {
       await prisma.portfolioEntry.create({ data: { ...data, portfolioId: owner.id } });
     }
