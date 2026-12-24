@@ -161,7 +161,7 @@ export async function PUT(request: Request) {
     const timezone = typeof input.timezone === "string" ? input.timezone.trim() : undefined;
     const currentPortfolio = await prisma.portfolioSite.findUnique({
       where: { userId: targetUserId },
-      select: { timezoneReviewRequired: true, published: true, profileDraftRevision: true },
+      select: { id: true, timezoneReviewRequired: true, published: true, profileDraftRevision: true },
     });
     if (!currentPortfolio) {
       return noStoreJson({ success: false, message: "Portfolio not found." }, { status: 404 });
@@ -410,6 +410,9 @@ export async function PUT(request: Request) {
         data: writeData,
       });
       if (changed.count !== 1) return null;
+      if (input.published === true && !currentPortfolio.published) {
+        await tx.$queryRaw`SELECT publish_portfolio_content(${currentPortfolio.id}, NULL::integer)`;
+      }
       return tx.portfolioSite.findUnique({ where: { userId: targetUserId } });
     });
     if (!portfolio) {
