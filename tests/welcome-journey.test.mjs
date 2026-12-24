@@ -88,8 +88,8 @@ test("portfolio Insights remain reachable under their portfolio and legacy index
     source("../src/app/insights/page.tsx"),
   ]);
   assert.match(section, /\/p\/\$\{encodeURIComponent\(portfolioSlug\)\}\/insights/);
-  assert.match(detail, /published: true/);
-  assert.match(detail, /portfolio: \{ slug, published: true \}/);
+  assert.match(detail, /portfolio\?\.published/);
+  assert.match(detail, /publishedInsight\(portfolio\.publishedSnapshot, insightSlug\)/);
   assert.match(legacy, /redirect\("\/explore"\)/);
 });
 
