@@ -1,4 +1,7 @@
 -- Published snapshots isolate public pages from editable content rows.
+-- These server-managed tables are accessed through the authenticated application.
+ALTER TABLE "PortfolioEntry" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "PortfolioDailyView" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "PortfolioSite"
   ADD COLUMN "publishedSnapshot" JSONB,
   ADD COLUMN "contentRevision" INTEGER NOT NULL DEFAULT 0,
