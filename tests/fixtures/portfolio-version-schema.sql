@@ -8,3 +8,4 @@ CREATE TABLE "Project" ("id" TEXT PRIMARY KEY, "title" TEXT, "description" TEXT,
 CREATE TABLE "Testimonial" ("id" TEXT PRIMARY KEY, "name" TEXT, "role" TEXT, "company" TEXT, "message" TEXT, "image" TEXT, "rating" INTEGER, "featured" BOOLEAN, "sortOrder" INTEGER, "portfolioId" TEXT NOT NULL);
 CREATE TABLE "Insight" ("id" TEXT PRIMARY KEY, "title" TEXT, "slug" TEXT, "excerpt" TEXT, "content" TEXT, "coverImage" TEXT, "category" TEXT, "published" BOOLEAN, "featured" BOOLEAN, "publishedAt" TIMESTAMP(3), "sortOrder" INTEGER, "portfolioId" TEXT NOT NULL);
 CREATE TABLE "PortfolioEntry" ("id" TEXT PRIMARY KEY, "kind" TEXT, "title" TEXT, "organization" TEXT, "description" TEXT, "date" TIMESTAMP(3), "url" TEXT, "imageUrl" TEXT, "altText" TEXT, "projectId" TEXT, "visible" BOOLEAN, "sortOrder" INTEGER, "portfolioId" TEXT NOT NULL);
+CREATE TABLE "PortfolioDailyView" ("portfolioId" TEXT, "day" TEXT, "count" INTEGER);
