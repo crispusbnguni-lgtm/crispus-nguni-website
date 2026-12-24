@@ -13,6 +13,12 @@ globalThis.__sitemapState = { args: null, values: [], insightArgs: null, insight
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "next/server") {
+      return { url: dataModule("export function after() {}"), shortCircuit: true };
+    }
+    if (specifier === "@/components/portfolio/PortfolioAdditionalSections") {
+      return { url: dataModule("export function PortfolioAdditionalSections() { return null; }"), shortCircuit: true };
+    }
     if (specifier === "next/navigation") {
       return {
         url: dataModule(`export function notFound() { const error = new Error("not found"); error.code = "NOT_FOUND"; throw error; }`),
@@ -149,19 +155,19 @@ test("published public and unlisted portfolios render, while drafts 404", async 
     calls: [],
   };
   const publicPage = await portfolioPage.default({ params: Promise.resolve({ slug: "public-profile" }) });
-  assert.equal(publicPage.props.children.props.portfolio.visibility, "PUBLIC");
-  assert.equal(publicPage.props.children.props.templateId, "professional");
+  assert.equal(publicPage.props.children[0].props.portfolio.visibility, "PUBLIC");
+  assert.equal(publicPage.props.children[0].props.templateId, "professional");
 
   globalThis.__publicPortfolioState.value = { published: true, visibility: "UNLISTED", websiteBackground: null, name: "Shared", template: "executive-elite" };
   const unlistedPage = await portfolioPage.default({ params: Promise.resolve({ slug: "shared-profile" }) });
-  assert.equal(unlistedPage.props.children.props.portfolio.visibility, "UNLISTED");
-  assert.equal(unlistedPage.props.children.props.templateId, "executive-elite");
+  assert.equal(unlistedPage.props.children[0].props.portfolio.visibility, "UNLISTED");
+  assert.equal(unlistedPage.props.children[0].props.templateId, "executive-elite");
 
   const { PORTFOLIO_TEMPLATES } = await import("../src/lib/product/portfolio-templates.ts");
   for (const { id } of PORTFOLIO_TEMPLATES) {
     globalThis.__publicPortfolioState.value = { published: true, visibility: "PUBLIC", websiteBackground: null, name: "Shared", template: id };
     const page = await portfolioPage.default({ params: Promise.resolve({ slug: `shared-${id}` }) });
-    assert.equal(page.props.children.props.templateId, id, `public renderer dispatch for ${id}`);
+    assert.equal(page.props.children[0].props.templateId, id, `public renderer dispatch for ${id}`);
   }
 
   globalThis.__publicPortfolioState.value = { published: false, visibility: "PUBLIC" };
