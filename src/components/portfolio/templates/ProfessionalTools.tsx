@@ -1,5 +1,6 @@
-import { parseStudioPreferences } from "@/lib/portfolio-studio-preferences";
 "use client";
+
+import { parseStudioPreferences } from "@/lib/portfolio-studio-preferences";
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
