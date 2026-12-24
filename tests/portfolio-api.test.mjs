@@ -47,7 +47,7 @@ registerHooks({
             }
           },
           async $transaction(fn) {
-            return fn({ portfolioSite: {
+            return fn({ async $queryRaw() { return [{ saved: true }]; }, portfolioSite: {
               async updateMany(args) {
                 globalThis.__portfolioApi.updateCalls.push(args);
                 return { count: 1 };
