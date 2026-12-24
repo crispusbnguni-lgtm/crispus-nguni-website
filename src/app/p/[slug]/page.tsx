@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { PortfolioAdditionalSections } from "@/components/portfolio/PortfolioAdditionalSections";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
@@ -76,6 +78,8 @@ export default async function PublicPortfolioPage({ params }: PortfolioPageProps
   const portfolio = await prisma.portfolioSite.findUnique({
     where: { slug },
     select: {
+      id: true,
+      analyticsEnabled: true,
       slug: true,
       template: true,
       name: true,
@@ -104,6 +108,11 @@ export default async function PublicPortfolioPage({ params }: PortfolioPageProps
       showTestimonials: true,
       showInsights: true,
       showContact: true,
+      additionalEntries: {
+        where: { visible: true },
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+        select: { id: true, kind: true, title: true, organization: true, description: true, date: true, url: true, imageUrl: true, altText: true, project: { select: { title: true } } },
+      },
       services: {
         orderBy: { sortOrder: "asc" },
         select: { id: true, title: true, description: true, icon: true, price: true, link: true },
@@ -140,6 +149,28 @@ export default async function PublicPortfolioPage({ params }: PortfolioPageProps
   // excluded from Explore and receive noindex metadata from this route's layout.
   if (!portfolio?.published) notFound();
 
+  // Opt-in aggregate page loads only. No visitor identifiers are collected.
+  if (portfolio.analyticsEnabled && portfolio.visibility === "PUBLIC") {
+    const portfolioId = portfolio.id;
+    after(async () => {
+      try {
+        const enabled = await prisma.portfolioSite.findFirst({
+          where: { id: portfolioId, analyticsEnabled: true, published: true, visibility: "PUBLIC" },
+          select: { id: true },
+        });
+        if (!enabled) return;
+        const day = new Date().toISOString().slice(0, 10);
+        await prisma.portfolioDailyView.upsert({
+          where: { portfolioId_day: { portfolioId, day } },
+          create: { portfolioId, day, count: 1 },
+          update: { count: { increment: 1 } },
+        });
+      } catch {
+        // Analytics must never interrupt public portfolio rendering.
+      }
+    });
+  }
+
   const resolvedBackground = safePortfolioBackground(portfolio.websiteBackground);
   const publicTemplate = resolvePublicPortfolioTemplate(portfolio.template);
   if (!publicTemplate) notFound();
@@ -167,6 +198,7 @@ export default async function PublicPortfolioPage({ params }: PortfolioPageProps
       }}
     >
       <ProductPortfolioRenderer templateId={publicTemplate} portfolio={portfolio} publicOrigin={resolveConfiguredPublicSiteBaseUrl()} />
+      <PortfolioAdditionalSections entries={portfolio.additionalEntries} showProjects={portfolio.showProjects} />
     </main>
   );
 }
