@@ -25,4 +25,5 @@ jobs:
         run: |
           psql "$PGURL" -v ON_ERROR_STOP=1 -f tests/fixtures/portfolio-version-schema.sql
           psql "$PGURL" -v ON_ERROR_STOP=1 -f prisma/migrations/20261224150000_portfolio_content_versions/migration.sql
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f prisma/migrations/20261224170000_restrict_content_publication_function/migration.sql
           psql "$PGURL" -v ON_ERROR_STOP=1 -f tests/fixtures/portfolio-version-assertions.sql
