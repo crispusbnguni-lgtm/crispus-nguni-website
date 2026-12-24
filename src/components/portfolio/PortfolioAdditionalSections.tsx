@@ -5,6 +5,7 @@ type PublicEntry = {
   id: string; kind: string; title: string; organization: string | null;
   description: string | null; date: Date | null; url: string | null;
   imageUrl: string | null; altText: string | null; project: { title: string } | null;
+  verificationStatus?: string; verifiedAt?: Date | null;
 };
 
 export function PortfolioAdditionalSections({ entries, showProjects }: { entries: PublicEntry[]; showProjects: boolean }) {
@@ -26,6 +27,7 @@ export function PortfolioAdditionalSections({ entries, showProjects }: { entries
               )}
               {entry.project && kind === "PROJECT_GALLERY" && <p className="text-sm opacity-70">{entry.project.title}</p>}
               <h3 className="text-lg font-semibold">{entry.title}</h3>
+              {kind === "CERTIFICATION" && entry.verificationStatus === "VERIFIED" && <p className="text-sm font-semibold text-emerald-300">Independently reviewed</p>}
               {entry.organization && <p className="text-sm opacity-80">{entry.organization}</p>}
               {entry.date && <time dateTime={entry.date.toISOString().slice(0, 10)} className="text-sm opacity-70">{entry.date.toISOString().slice(0, 10)}</time>}
               {entry.description && <p className="mt-3 whitespace-pre-wrap text-sm leading-6">{entry.description}</p>}
