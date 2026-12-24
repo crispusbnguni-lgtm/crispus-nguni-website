@@ -1597,6 +1597,16 @@ model PortfolioSite {
   websiteBackground      String?
   published              Boolean                @default(false)
   visibility             PortfolioVisibility    @default(PUBLIC)
+  publishedSnapshot      Json?
+  contentRevision        Int                    @default(0)
+  contentDraftDirty      Boolean                @default(false)
+  publishedSkillSearch      String?
+  publishedEducationSearch  String?
+  publishedExperienceSearch String?
+  publishedProjectSearch    String?
+  publishedServiceSearch    String?
+  publishedTestimonialSearch String?
+  publishedInsightSearch    String?
   profileDraft           Json?
   profileDraftRevision   Int                    @default(0)
   studioPreferences      Json?
@@ -1617,6 +1627,7 @@ model PortfolioSite {
   showTestimonials       Boolean                @default(true)
 
   dailyViews              PortfolioDailyView[]
+  credentialReviews      PortfolioCredentialReview[]
   additionalEntries      PortfolioEntry[]
   education              Education[]
   experiences            Experience[]
@@ -2369,6 +2380,8 @@ model EmailActionToken {
 model PortfolioEntry {
   id           String        @id @default(cuid())
   portfolioId  String
+  verificationStatus String @default("UNVERIFIED")
+  verifiedAt DateTime?
   kind         String
   title        String
   organization String?
@@ -2396,4 +2409,17 @@ model PortfolioDailyView {
   portfolio   PortfolioSite @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
 
   @@id([portfolioId, day])
+}
+
+model PortfolioCredentialReview {
+  id String @id @default(cuid())
+  portfolioId String
+  entryId String
+  reviewerId String
+  decision String
+  sourceUrl String
+  note String
+  createdAt DateTime @default(now())
+  portfolio PortfolioSite @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  @@index([portfolioId, entryId, createdAt])
 }
