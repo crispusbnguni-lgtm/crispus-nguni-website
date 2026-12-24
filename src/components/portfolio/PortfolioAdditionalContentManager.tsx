@@ -17,9 +17,10 @@ type Entry = {
   projectId: string | null;
   visible: boolean;
   sortOrder: number;
+  verificationStatus: string;
 };
 type Project = { id: string; title: string };
-type Form = Omit<Entry, "id" | "organization" | "description" | "date" | "url" | "imageUrl" | "altText" | "projectId"> & {
+type Form = Omit<Entry, "verificationStatus" | "id" | "organization" | "description" | "date" | "url" | "imageUrl" | "altText" | "projectId"> & {
   id?: string; organization: string; description: string; date: string; url: string;
   imageUrl: string; altText: string; projectId: string;
 };
@@ -74,8 +75,9 @@ export function PortfolioAdditionalContentManager({ adminUserId = "" }: { adminU
   }
 
   function edit(entry: Entry) {
+    const { verificationStatus: _verificationStatus, ...editable } = entry;
     setForm({
-      ...entry, organization: entry.organization ?? "", description: entry.description ?? "",
+      ...editable, organization: entry.organization ?? "", description: entry.description ?? "",
       date: entry.date?.slice(0, 10) ?? "", url: entry.url ?? "", imageUrl: entry.imageUrl ?? "",
       altText: entry.altText ?? "", projectId: entry.projectId ?? "",
     });
@@ -87,9 +89,20 @@ export function PortfolioAdditionalContentManager({ adminUserId = "" }: { adminU
     void mutate(form.id ? "PUT" : "POST", form);
   }
 
+  async function requestVerification(id: string) {
+    setBusy(true); setMessage(""); setFailed(false);
+    try {
+      const response = await fetch("/api/portfolio-credential-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "request", entryId: id }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to request review.");
+      setMessage("Verification requested."); await load();
+    } catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : "Unable to request review."); }
+    finally { setBusy(false); }
+  }
+
   const inputClass = "mt-1 w-full rounded-lg border border-white/20 bg-black/25 px-3 py-2 text-white";
   return <section aria-label="Additional portfolio content" className="space-y-5 rounded-2xl border border-white/15 p-4 sm:p-6">
-    <p className="text-sm text-white/70">Content marked public appears on your published portfolio immediately. Keep entries private until ready. Uploaded images are public. Source links are supplied by the owner and are not independently verified.</p>
+    <p className="text-sm text-white/70">Save changes here, then publish saved sections in the publication panel. Uploaded images are public. Certification verification requires an independent reviewer.</p>
     {message && <p role={failed ? "alert" : "status"} className={failed ? "text-red-300" : "text-emerald-300"}>{message}</p>}
     {failed && <button type="button" onClick={() => { setFailed(false); setMessage(""); void load(); }}>Retry loading</button>}
     <form onSubmit={submit} className="space-y-4">
@@ -137,8 +150,9 @@ export function PortfolioAdditionalContentManager({ adminUserId = "" }: { adminU
     {loading ? <p role="status">Loading content...</p> : <div className="space-y-3">
       {entries.length === 0 && <p className="text-sm text-white/60">No additional content yet.</p>}
       {entries.map(entry => <article key={entry.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 p-3">
-        <div><p className="font-medium">{entry.title}</p><p className="text-xs text-white/60">{PORTFOLIO_ENTRY_LABELS[entry.kind] ?? entry.kind} · {entry.visible ? "Public" : "Private"}</p></div>
+        <div><p className="font-medium">{entry.title}</p><p className="text-xs text-white/60">{PORTFOLIO_ENTRY_LABELS[entry.kind] ?? entry.kind} · {entry.visible ? "Public when published" : "Private"}{entry.kind === "CERTIFICATION" ? ` · ${entry.verificationStatus}` : ""}</p></div>
         <div className="flex gap-3">
+          {entry.kind === "CERTIFICATION" && !adminUserId && entry.verificationStatus !== "PENDING" && entry.verificationStatus !== "VERIFIED" && <button type="button" disabled={busy} onClick={() => void requestVerification(entry.id)}>Request verification</button>}
           <button type="button" disabled={busy} onClick={() => edit(entry)}>Edit</button>
           <button type="button" disabled={busy} onClick={() => { if (window.confirm("Delete this content permanently?")) void mutate("DELETE", { id: entry.id }); }}>Delete</button>
         </div>
