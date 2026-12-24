@@ -30,6 +30,9 @@ const DRAFT_FIELDS = [
 
 export function portfolioForEditor<T extends { profileDraft: unknown; published: boolean }>(portfolio: T) {
   const { profileDraft, ...live } = portfolio;
+  for (const key of ["publishedSnapshot", "publishedSkillSearch", "publishedEducationSearch", "publishedExperienceSearch", "publishedProjectSearch", "publishedServiceSearch", "publishedTestimonialSearch", "publishedInsightSearch"]) {
+    delete (live as Record<string, unknown>)[key];
+  }
   const draft = profileDraft && typeof profileDraft === "object" && !Array.isArray(profileDraft)
     ? profileDraft as Record<string, unknown> : null;
   const overlay: Record<string, unknown> = {};
