@@ -1,4 +1,5 @@
 ﻿"use client";
+import { PortfolioContentPublication } from "@/components/portfolio/PortfolioContentPublication";
 import { PortfolioAssessment } from "@/components/portfolio/PortfolioAssessment";
 
 import {
@@ -1837,6 +1838,8 @@ export default function PortfolioEditorPage() {
             className="space-y-8"
           >
             <motion.div variants={panelVariants}><DeferredPortfolioSection title="Services" description="Offers and service details"><ServicesManager /></DeferredPortfolioSection></motion.div>
+
+            <motion.div variants={panelVariants}><DeferredPortfolioSection title="Publish section changes" description="Review and publish saved portfolio sections"><PortfolioContentPublication adminUserId={adminUserId} /></DeferredPortfolioSection></motion.div>
 
             <motion.div variants={panelVariants}><DeferredPortfolioSection title="Portfolio review" description="Completeness and content suggestions"><PortfolioAssessment adminUserId={adminUserId} /></DeferredPortfolioSection></motion.div>
 
