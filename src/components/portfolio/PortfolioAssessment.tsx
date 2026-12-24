@@ -1,8 +1,10 @@
 "use client";
 import { useState } from "react";
 
+type Recommendation = { id: string; priority: string; section: string; advice: string; reason: string };
 type Assessment = { completed: number; total: number; checks: { id: string; label: string; complete: boolean; advice: string }[] };
 export function PortfolioAssessment({ adminUserId }: { adminUserId?: string | null }) {
+  const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [result, setResult] = useState<Assessment | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -15,6 +17,7 @@ export function PortfolioAssessment({ adminUserId }: { adminUserId?: string | nu
       const data = await response.json();
       if (!response.ok || !data.assessment) throw new Error();
       setResult(data.assessment);
+      setRecommendations(Array.isArray(data.recommendations) ? data.recommendations : []);
     } catch { setError("Unable to review the portfolio. Please retry."); }
     finally { setBusy(false); }
   }
@@ -27,6 +30,11 @@ export function PortfolioAssessment({ adminUserId }: { adminUserId?: string | nu
       <ul className="mt-2 space-y-2">{result.checks.map(check => <li key={check.id}>
         <strong>{check.label}</strong> · {check.complete ? "Present" : check.advice}
       </li>)}</ul>
+    </div>}
+    {result && <div className="mt-5 space-y-3"><h3 className="font-semibold">Suggested improvements</h3>
+      {recommendations.length ? <ul className="space-y-3">{recommendations.map(item => <li key={item.id} className="rounded-xl border border-white/15 p-3">
+        <p className="text-xs uppercase text-blue-300">{item.priority} · {item.section}</p><p>{item.advice}</p><p className="text-sm text-white/60">{item.reason}</p>
+      </li>)}</ul> : <p>No suggestions from the current rules.</p>}
     </div>}
   </section>;
 }
