@@ -74,20 +74,22 @@ export function EducationManager() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [reordering, setReordering] = useState(false);
 
   async function loadEducation(apiUrl: string) {
     try {
-      const response = await fetch(apiUrl);
+      const response = await fetch(apiUrl, { cache: "no-store" });
       const data = await response.json();
-
-      if (!response.ok) {
-        setMessage(data.message || "Unable to load education.");
-        return;
-      }
-
+      if (!response.ok) throw new Error(data.message || "Unable to load education.");
       setEducation(data.education || []);
-    } catch {
-      setMessage("Unable to connect to the server.");
+      setLoadFailed(false);
+      return true;
+    } catch (error) {
+      setLoadFailed(true);
+      setMessage(error instanceof Error ? error.message : "Unable to load education. Please retry.");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -96,7 +98,9 @@ export function EducationManager() {
   useEffect(() => {
     let cancelled = false;
 
-    fetch(educationApiUrl)
+    setLoading(true);
+    setLoadFailed(false);
+    fetch(educationApiUrl, { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json();
 
@@ -117,6 +121,7 @@ export function EducationManager() {
       .catch((error: Error) => {
         if (!cancelled) {
           setMessage(error.message);
+          setLoadFailed(true);
           setLoading(false);
         }
       });
@@ -124,7 +129,7 @@ export function EducationManager() {
     return () => {
       cancelled = true;
     };
-  }, [educationApiUrl]);
+  }, [educationApiUrl, reloadKey]);
 
   function updateField(
     field: keyof EducationForm,
@@ -190,7 +195,7 @@ export function EducationManager() {
       }
 
       resetForm();
-      await loadEducation(educationApiUrl);
+      if (!await loadEducation(educationApiUrl)) return;
 
       setMessage(
         editingId
@@ -231,62 +236,35 @@ export function EducationManager() {
         return;
       }
 
-      await loadEducation(educationApiUrl);
-      setMessage("Education deleted successfully.");
+      if (await loadEducation(educationApiUrl)) setMessage("Education deleted successfully.");
     } catch {
       setMessage("Unable to connect to the server.");
     }
   }
 
-  async function moveEducation(
-    id: string,
-    direction: "up" | "down"
-  ) {
-    const index = education.findIndex(
-      (item) => item.id === id
-    );
-
-    if (index === -1) {
-      return;
-    }
-
-    const targetIndex =
-      direction === "up" ? index - 1 : index + 1;
-
-    if (
-      targetIndex < 0 ||
-      targetIndex >= education.length
-    ) {
-      return;
-    }
-
+  async function moveEducation(id: string, direction: "up" | "down") {
+    if (reordering) return;
+    const index = education.findIndex(item => item.id === id);
+    const target = direction === "up" ? index - 1 : index + 1;
+    if (index < 0 || target < 0 || target >= education.length) return;
     const reordered = [...education];
-
-    [reordered[index], reordered[targetIndex]] = [
-      reordered[targetIndex],
-      reordered[index],
-    ];
-
-    setEducation(reordered);
-
+    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    setReordering(true);
+    setMessage("");
     try {
-      await Promise.all(
-        reordered.map((item, itemIndex) =>
-          fetch(educationApiUrl, {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              id: item.id,
-              sortOrder: itemIndex,
-            }),
-          })
-        )
-      );
-    } catch {
-      setMessage("Unable to save education order.");
+      const response = await fetch(educationApiUrl, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderedIds: reordered.map(item => item.id) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to save education order.");
+      setEducation(reordered);
+      setMessage("Education order saved successfully.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Unable to save education order. Reload and retry.");
       await loadEducation(educationApiUrl);
+    } finally {
+      setReordering(false);
     }
   }
 
@@ -339,7 +317,7 @@ export function EducationManager() {
       )}
 
       {message && (
-        <div
+        <div role="status" aria-live="polite"
           className={`mt-6 rounded-xl border px-4 py-3 text-sm ${
             message.includes("successfully")
               ? "border-[#00C98B]/20 bg-[#00C98B]/5 text-[#00C98B]"
@@ -349,6 +327,8 @@ export function EducationManager() {
           {message}
         </div>
       )}
+
+      {loadFailed && <button type="button" className="mt-4 rounded-xl border border-white/30 px-4 py-2" onClick={() => { setMessage(""); setReloadKey(key => key + 1); }}>Retry loading education</button>}
 
       <form
         onSubmit={handleSubmit}
@@ -378,11 +358,12 @@ export function EducationManager() {
 
         <div className="mt-6 grid gap-5 sm:grid-cols-2">
           <div>
-            <label className="mb-2 block text-sm text-white/60">
+            <label htmlFor="education-institution" className="mb-2 block text-sm text-white/70">
               Institution
             </label>
 
             <input
+              id="education-institution"
               value={form.institution}
               onChange={(event) =>
                 updateField(
@@ -397,11 +378,12 @@ export function EducationManager() {
           </div>
 
           <div>
-            <label className="mb-2 block text-sm text-white/60">
+            <label htmlFor="education-degree" className="mb-2 block text-sm text-white/70">
               Degree / Qualification
             </label>
 
             <input
+              id="education-degree"
               value={form.degree}
               onChange={(event) =>
                 updateField(
@@ -416,11 +398,12 @@ export function EducationManager() {
           </div>
 
           <div>
-            <label className="mb-2 block text-sm text-white/60">
+            <label htmlFor="education-field" className="mb-2 block text-sm text-white/70">
               Field of Study
             </label>
 
             <input
+              id="education-field"
               value={form.field}
               onChange={(event) =>
                 updateField(
@@ -434,11 +417,12 @@ export function EducationManager() {
           </div>
 
           <div>
-            <label className="mb-2 block text-sm text-white/60">
+            <label htmlFor="education-location" className="mb-2 block text-sm text-white/70">
               Location
             </label>
 
             <input
+              id="education-location"
               value={form.location}
               onChange={(event) =>
                 updateField(
@@ -452,12 +436,13 @@ export function EducationManager() {
           </div>
 
           <div>
-            <label className="mb-2 block text-sm text-white/60">
+            <label htmlFor="education-startDate" className="mb-2 block text-sm text-white/70">
               Start Date
             </label>
 
             <input
               type="date"
+              id="education-startDate"
               value={form.startDate}
               onChange={(event) =>
                 updateField(
@@ -471,12 +456,14 @@ export function EducationManager() {
           </div>
 
           <div>
-            <label className="mb-2 block text-sm text-white/60">
+            <label htmlFor="education-endDate" className="mb-2 block text-sm text-white/70">
               End Date
             </label>
 
             <input
               type="date"
+              min={form.startDate || undefined}
+              id="education-endDate"
               value={form.endDate}
               onChange={(event) =>
                 updateField(
@@ -510,11 +497,12 @@ export function EducationManager() {
           </div>
 
           <div className="sm:col-span-2">
-            <label className="mb-2 block text-sm text-white/60">
+            <label htmlFor="education-description" className="mb-2 block text-sm text-white/70">
               Description
             </label>
 
             <textarea
+              id="education-description"
               value={form.description}
               onChange={(event) =>
                 updateField(
@@ -605,7 +593,7 @@ export function EducationManager() {
                     onClick={() =>
                       moveEducation(item.id, "up")
                     }
-                    disabled={index === 0}
+                    disabled={reordering || index === 0}
                     className="liquid-glass-button rounded-lg px-3 py-2 text-xs text-white/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-25"
                     aria-label="Move education up"
                   >
@@ -618,7 +606,7 @@ export function EducationManager() {
                       moveEducation(item.id, "down")
                     }
                     disabled={
-                      index === education.length - 1
+                      reordering || index === education.length - 1
                     }
                     className="liquid-glass-button rounded-lg px-3 py-2 text-xs text-white/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-25"
                     aria-label="Move education down"
