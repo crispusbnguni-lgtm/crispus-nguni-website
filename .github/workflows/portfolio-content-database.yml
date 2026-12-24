@@ -1,0 +1,28 @@
+name: Verify portfolio content database
+on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rehearse migration and publication isolation
+        env:
+          PGURL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: |
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f tests/fixtures/portfolio-version-schema.sql
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f prisma/migrations/20261224150000_portfolio_content_versions/migration.sql
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f tests/fixtures/portfolio-version-assertions.sql
