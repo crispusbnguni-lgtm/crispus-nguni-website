@@ -1,4 +1,7 @@
 -- Minimal pre-migration tables for exercising the versioning migration on PostgreSQL.
+CREATE ROLE anon;
+CREATE ROLE authenticated;
+CREATE ROLE service_role;
 CREATE TABLE "PortfolioSite" ("id" TEXT PRIMARY KEY, "published" BOOLEAN NOT NULL DEFAULT false);
 CREATE TABLE "Service" ("id" TEXT PRIMARY KEY, "title" TEXT, "description" TEXT, "icon" TEXT, "price" TEXT, "link" TEXT, "sortOrder" INTEGER, "portfolioId" TEXT NOT NULL);
 CREATE TABLE "Experience" ("id" TEXT PRIMARY KEY, "jobTitle" TEXT, "company" TEXT, "employmentType" TEXT, "location" TEXT, "startDate" TIMESTAMP(3), "endDate" TIMESTAMP(3), "current" BOOLEAN, "description" TEXT, "sortOrder" INTEGER, "portfolioId" TEXT NOT NULL);
