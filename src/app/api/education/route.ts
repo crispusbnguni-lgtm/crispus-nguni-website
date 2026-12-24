@@ -152,10 +152,8 @@ function parseEducation(body: Record<string, unknown>) {
     description: description || null, startDate, endDate, current: body.current };
 }
 
-async function saveEducation(request: Request, updating: boolean) {
+async function saveEducation(request: Request, updating: boolean, portfolioId: string) {
   try {
-    const { portfolio, error } = await getTargetPortfolio(request, true);
-    if (error || !portfolio) return error || NextResponse.json({ success: false, message: "Portfolio not found." }, { status: 404 });
     const parsed = await readPortfolioContentBody(request);
     if (!parsed.success) return parsed.response;
     const body = parsed.value;
@@ -164,13 +162,13 @@ async function saveEducation(request: Request, updating: boolean) {
     if (!data || (updating && !id)) {
       return NextResponse.json({ success: false, message: "Check the institution, qualification and dates. The end date must follow the start date." }, { status: 400 });
     }
-    const education = await withPortfolioContentOrder(portfolio.id, "education", async (tx) => {
+    const education = await withPortfolioContentOrder(portfolioId, "education", async (tx) => {
       if (updating) {
-        const existing = await tx.education.findFirst({ where: { id, portfolioId: portfolio.id }, select: { id: true } });
+        const existing = await tx.education.findFirst({ where: { id, portfolioId: portfolioId }, select: { id: true } });
         return existing ? tx.education.update({ where: { id: existing.id }, data }) : null;
       }
-      const last = await tx.education.findFirst({ where: { portfolioId: portfolio.id }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
-      return tx.education.create({ data: { ...data, portfolioId: portfolio.id, sortOrder: (last?.sortOrder ?? -1) + 1 } });
+      const last = await tx.education.findFirst({ where: { portfolioId: portfolioId }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+      return tx.education.create({ data: { ...data, portfolioId: portfolioId, sortOrder: (last?.sortOrder ?? -1) + 1 } });
     });
     if (!education) return NextResponse.json({ success: false, message: "Education record not found." }, { status: 404 });
     return NextResponse.json({ success: true, education, message: updating ? "Education updated successfully." : "Education added successfully." }, { status: updating ? 200 : 201 });
@@ -180,8 +178,26 @@ async function saveEducation(request: Request, updating: boolean) {
   }
 }
 
-export async function POST(request: Request) { return saveEducation(request, false); }
-export async function PUT(request: Request) { return saveEducation(request, true); }
+export async function POST(request: Request) {
+  try {
+    const { portfolio, error } = await getTargetPortfolio(request, true);
+    if (error || !portfolio) return error || NextResponse.json({ success: false }, { status: 404 });
+    return saveEducation(request, false, portfolio.id);
+  } catch {
+    return NextResponse.json({ success: false, message: "Unable to save education." }, { status: 500 });
+  }
+}
+
+export async function PUT(request: Request) {
+  try {
+    const { portfolio, error } = await getTargetPortfolio(request, true);
+    if (error || !portfolio) return error || NextResponse.json({ success: false }, { status: 404 });
+    return saveEducation(request, true, portfolio.id);
+  } catch {
+    return NextResponse.json({ success: false, message: "Unable to save education." }, { status: 500 });
+  }
+}
+
 
 export async function PATCH(request: Request) {
   try {
